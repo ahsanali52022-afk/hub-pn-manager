@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hub PN COD Manager</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Hub PN COD Manager</h1>
+          <p id="subtitle">Master Hub PN data dashboard</p>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Primary">
+        <button class="tab active" data-view="dashboard">Dashboard</button>
+        <button class="tab" data-view="shipments">Shipments</button>
+        <button class="tab" data-view="data">Import / Export</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- KPI cards -->
+    <section class="kpis" id="kpis">
+      <article class="kpi">
+        <span class="kpi-label">Total Shipments <small>(monthly pivot)</small></span>
+        <strong class="kpi-value" id="kpiTotal">—</strong>
+        <span class="kpi-note" id="kpiTotalNote">—</span>
+      </article>
+      <article class="kpi">
+        <span class="kpi-label">Hubs</span>
+        <strong class="kpi-value" id="kpiHubs">—</strong>
+        <span class="kpi-note">Originating hubs in pivot</span>
+      </article>
+      <article class="kpi">
+        <span class="kpi-label">Top Hub</span>
+        <strong class="kpi-value" id="kpiTopHub">—</strong>
+        <span class="kpi-note" id="kpiTopHubNote">—</span>
+      </article>
+      <article class="kpi">
+        <span class="kpi-label">Master Records</span>
+        <strong class="kpi-value" id="kpiRecords">—</strong>
+        <span class="kpi-note" id="kpiRecordsNote">—</span>
+      </article>
+    </section>
+
+    <!-- Dashboard view -->
+    <section class="view active" id="view-dashboard">
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Monthly Trend</h2>
+              <p class="muted">COD count by pick month</p>
+            </div>
+          </div>
+          <div id="monthChart" class="chart"></div>
+        </article>
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Status Breakdown</h2>
+              <p class="muted">All hubs combined (status pivot)</p>
+            </div>
+          </div>
+          <div class="status-panel">
+            <div id="statusDonut" class="donut-wrap"></div>
+            <div id="statusLegend" class="legend"></div>
+          </div>
+        </article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Top Hubs</h2>
+              <p class="muted">By total COD count</p>
+            </div>
+          </div>
+          <div id="topHubsChart" class="chart"></div>
+        </article>
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Hub-wise Monthly</h2>
+              <p class="muted">Count of CN by pick month — click a column to sort</p>
+            </div>
+            <input type="search" id="hubSearch" class="input input-sm" placeholder="Search hub…" />
+          </div>
+          <div class="table-wrap table-tall">
+            <table class="data-table heatmap" id="hubMonthTable">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Hub × Status Matrix</h2>
+            <p class="muted">Count of CN by current status</p>
+          </div>
+          <input type="search" id="matrixSearch" class="input input-sm" placeholder="Search hub…" />
+        </div>
+        <div class="table-wrap table-tall">
+          <table class="data-table heatmap" id="hubStatusTable">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- Shipments view -->
+    <section class="view" id="view-shipments">
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Master Shipment Records</h2>
+            <p class="muted" id="recordsMeta">—</p>
+          </div>
+          <div class="actions">
+            <button class="btn btn-primary" id="addRecordBtn">+ Add Record</button>
+            <button class="btn" id="exportCsvBtn">Export CSV</button>
+          </div>
+        </div>
+
+        <div class="filters" id="filters">
+          <input type="search" id="fSearch" class="input" placeholder="Search CN, origin, destination, client, brand, remarks…" />
+          <select id="fStatus" class="input"><option value="">All Status</option></select>
+          <select id="fOrigin" class="input"><option value="">All Origin</option></select>
+          <select id="fDestination" class="input"><option value="">All Destination</option></select>
+          <select id="fBrand" class="input"><option value="">All Brands</option></select>
+          <select id="fClient" class="input"><option value="">All Clients</option></select>
+          <select id="fYear" class="input"><option value="">All Years</option></select>
+          <select id="fMonth" class="input"><option value="">All Pick Months</option></select>
+          <select id="fType" class="input"><option value="">All Types</option></select>
+          <button class="btn btn-ghost" id="clearFiltersBtn">Clear</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="recordsTable">
+            <thead>
+              <tr>
+                <th>CN#</th>
+                <th>Origin</th>
+                <th>Destination</th>
+                <th>Booking Date</th>
+                <th class="num">COD Amount</th>
+                <th>Brand</th>
+                <th>Client</th>
+                <th>Status</th>
+                <th>Pick Month</th>
+                <th class="num">Ageing</th>
+                <th>PN Aging</th>
+                <th>Type</th>
+                <th>Pick Date</th>
+                <th class="actions-col">Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="table-foot">
+          <span class="muted" id="pageInfo">—</span>
+          <div class="pager">
+            <select id="pageSize" class="input input-sm">
+              <option value="10">10 / page</option>
+              <option value="25" selected>25 / page</option>
+              <option value="50">50 / page</option>
+              <option value="100">100 / page</option>
+            </select>
+            <button class="btn btn-sm" id="prevPage">‹ Prev</button>
+            <span id="pageNum" class="page-num">1</span>
+            <button class="btn btn-sm" id="nextPage">Next ›</button>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Import/Export view -->
+    <section class="view" id="view-data">
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Export Data</h2>
+              <p class="muted">Download your current records (with edits) for backup or Excel</p>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="exportCsvBtn2">Download Records CSV</button>
+            <button class="btn" id="exportJsonBtn">Download Backup JSON</button>
+            <button class="btn" id="exportSummaryCsvBtn">Download Summary CSV</button>
+          </div>
+          <p class="hint">CSV Excel me directly khul jayegi. Backup JSON se poora data restore ho sakta hai.</p>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Import Data</h2>
+              <p class="muted">CSV ya JSON backup import karein</p>
+            </div>
+          </div>
+          <div class="btn-row">
+            <label class="btn btn-primary file-btn">
+              Import CSV / JSON
+              <input type="file" id="importFile" accept=".csv,.json,text/csv,application/json" hidden />
+            </label>
+            <button class="btn btn-danger" id="resetDataBtn">Reset to Original Data</button>
+          </div>
+          <p class="hint">Import karne par matching CN# update aur naye CN# add honge. Original data reset button se wapis aa jata hai.</p>
+          <div id="importMsg" class="msg"></div>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>How data is stored</h2>
+            <p class="muted">Browser-based data management — no server required</p>
+          </div>
+        </div>
+        <ul class="info-list">
+          <li>All record edits (add / edit / delete) are saved in this browser's <strong>localStorage</strong> as a small change-log, so they stay after refresh.</li>
+          <li>The dashboard summary comes from the <strong>hub pn data</strong> pivot sheet (Hub-wise monthly &amp; status counts).</li>
+          <li>The Shipments tab uses the <strong>refresh</strong> sheet (34,853 CN records) plus the <strong>master data</strong> sheet records — 34,862 records total.</li>
+          <li>Use <strong>Export CSV</strong> to open in Excel, and <strong>Import</strong> to update/add records by CN# on another device/browser.</li>
+          <li>To update the original dataset, replace <code>data/records.js</code> / <code>data/summary.js</code> and push to GitHub.</li>
+        </ul>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span id="footerSource">Source: master hub pn 10-oct-26.xlsx</span>
+      <span id="footerMeta"></span>
+    </div>
+  </footer>
+
+  <!-- Record modal -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <h3 id="modalTitle">Add Record</h3>
+        <button class="icon-btn" id="modalClose" aria-label="Close">✕</button>
+      </div>
+      <form id="recordForm" class="modal-body">
+        <div class="form-grid">
+          <label>CN#
+            <input class="input" name="cn" required placeholder="e.g. AL761177455" />
+          </label>
+          <label>Status
+            <select class="input" name="status">
+              <option value="">—</option>
+              <option>AC</option><option>AR</option><option>DC</option><option>DP</option>
+              <option>FW</option><option>IT</option><option>NR</option><option>PN</option>
+              <option>RC</option><option>RO</option><option>SP</option>
+            </select>
+          </label>
+          <label>Origin
+            <input class="input" name="origin" list="originList" />
+          </label>
+          <label>Destination
+            <input class="input" name="destination" />
+          </label>
+          <label>Brand
+            <input class="input" name="brand" placeholder="e.g. Normal Brand (A)" />
+          </label>
+          <label>Client
+            <input class="input" name="client" />
+          </label>
+          <label>Booking Date
+            <input class="input" name="bookingDate" type="date" />
+          </label>
+          <label>Pick Date
+            <input class="input" name="pickDate" type="date" />
+          </label>
+          <label>Pick Month
+            <input class="input" name="pickMonth" placeholder="e.g. Nov-2023" />
+          </label>
+          <label>Year
+            <input class="input" name="year" placeholder="e.g. 2023" />
+          </label>
+          <label>COD Amount
+            <input class="input" name="amount" type="number" min="0" step="1" />
+          </label>
+          <label>Deposit Received
+            <input class="input" name="depositReceived" />
+          </label>
+          <label>Ageing (days)
+            <input class="input" name="ageing" type="number" min="0" step="1" />
+          </label>
+          <label>PN Aging
+            <select class="input" name="pnAging">
+              <option value="">—</option>
+              <option>1 Day</option>
+              <option>2 Day</option>
+              <option>3 Day</option>
+              <option>4-6 Days</option>
+              <option>7-8 Day</option>
+              <option>8+ Days (LOSS)</option>
+            </select>
+          </label>
+          <label>Type
+            <select class="input" name="type">
+              <option value="">—</option>
+              <option>Forward</option>
+              <option>Return</option>
+            </select>
+          </label>
+          <label>Company Acc#
+            <input class="input" name="companyAcc" />
+          </label>
+          <label>Final Status
+            <input class="input" name="finalStatus" placeholder="e.g. Return to Origin" />
+          </label>
+          <label>City
+            <input class="input" name="city" />
+          </label>
+          <label class="span-2">Remarks
+            <input class="input" name="remarks" />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" id="modalCancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Record</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <datalist id="originList"></datalist>
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="data/summary.js"></script>
+  <script src="data/records.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
