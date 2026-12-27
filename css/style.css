@@ -412,6 +412,7 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
   padding: 0 3px;
   flex: 0 0 auto;
 }
+.sheet-table thead th .th-fx { font-size: 10px; font-weight: 800; color: #4338ca; background: #eef2ff; border-radius: 4px; padding: 0 3px; flex: 0 0 auto; line-height: 1.35; }
 .sheet-table thead th .sort-ind { font-size: 10px; color: var(--primary); flex: 0 0 auto; }
 .sheet-table thead th.sorted { background: #eef2ff; color: var(--primary-600); }
 .sheet-table thead tr.filter-row th {
@@ -596,6 +597,11 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
   min-width: 0;
 }
 .form-grid label .f-col { color: #94a3b8; font-weight: 600; margin-left: 4px; }
+.f-fx { display: inline-block; font-size: 10px; font-weight: 800; line-height: 1.35; color: #4338ca; background: #eef2ff; border-radius: 4px; padding: 0 4px; vertical-align: middle; }
+.form-grid label .f-fx { margin-left: 2px; }
+.form-grid label.field-formula > span { color: #6366f1; }
+.form-grid label.field-formula input { background: #f8fafc; color: #475569; border-style: dashed; cursor: not-allowed; }
+.form-grid label.field-formula input:focus { border-color: #a5b4fc; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12); }
 .form-grid label input, .form-grid label select {
   border: 1px solid var(--line-strong);
   border-radius: 8px;

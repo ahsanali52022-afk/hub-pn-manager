@@ -168,10 +168,12 @@
       if (sorted) cls.push("sorted");
       const style = sticky ? ` style="left:${ACTION_W}px"` : "";
       const ind = sorted ? (state.sort.dir === "asc" ? "▲" : "▼") : "";
-      const tip = `${col.header || "(blank)"} — column ${colX(c)} · click to sort`;
+      const isFx = engine.isFormulaCol ? engine.isFormulaCol(c) : false;
+      const tip = `${col.header || "(blank)"} — column ${colX(c)}${isFx ? " · live formula" : ""} · click to sort`;
       h1 += `<th class="${cls.join(" ")}" data-col="${c}"${style} title="${escAttr(tip)}">` +
         `<div class="th-inner"><span class="th-text">${esc(col.header || "(blank)")}</span>` +
         `<span class="th-col">${esc(colX(c))}</span>` +
+        (isFx ? `<span class="th-fx" title="Live formula column">ƒ</span>` : "") +
         (ind ? `<span class="sort-ind">${ind}</span>` : "") +
         `</div></th>`;
     }
@@ -317,9 +319,32 @@
       if (s.deleted) bits.push(`${fmtInt(s.deleted)} deleted`);
       extra = ` · local changes: ${bits.join(", ")} (browser me saved)`;
     }
+    const fst = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+    const fx = fst.loaded ? ` · live formulas ✓ (NOW ${fst.nowDate})` : "";
     $("footerMeta").textContent = `${fmtInt(engine.rowCount())} rows currently (${fmtInt(engine.nBase)} original) · ${engine.nCols()} columns · data/all.bin.gz` +
-      (meta.generatedAt ? ` · generated ${meta.generatedAt}` : "") + extra;
+      (meta.generatedAt ? ` · generated ${meta.generatedAt}` : "") + fx + extra;
     updateResetButtons();
+  }
+
+  function renderHelpFormulaInfo() {
+    const st = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+    const statusEl = $("helpFormulaStatus");
+    if (statusEl) {
+      statusEl.textContent = st.loaded
+        ? `Live · NOW() = ${st.nowDate} (Excel serial ${st.now}) · full recalc ${fmtInt(st.ms)} ms`
+        : "Not loaded";
+    }
+    const listEl = $("helpLookupSheets");
+    if (listEl && window.HubFormulas && window.HubFormulas.sheetList) {
+      const escHtml = (v) => esc(v);
+      listEl.innerHTML = window.HubFormulas.sheetList.map((s) => {
+        const status = s.loaded ? `${fmtInt(s.rows)} rows` : "packaged, not loaded";
+        const used = s.usedBy && s.usedBy.length ? ` · used by ${escHtml(s.usedBy.join(", "))}` : "";
+        return `<li><code>${escHtml(s.file)}</code> — <strong>${escHtml(s.sheet)}</strong> ` +
+          `(${escHtml(s.kind || "sheet")}) · ${escHtml(status)}${used}` +
+          (s.note ? `<br /><span class="muted">${escHtml(s.note)}</span>` : "") + `</li>`;
+      }).join("");
+    }
   }
 
   function renderMeta() {
@@ -330,6 +355,7 @@
     $("footerSource").textContent = `Source: ${src} · sheet "${sheet}"` + (meta.sheetRange ? ` · range ${meta.sheetRange}` : "");
     const hs = $("helpSource");
     if (hs) hs.textContent = `${src} · sheet "${sheet}"`;
+    renderHelpFormulaInfo();
     renderFooterMeta();
   }
 
@@ -504,18 +530,18 @@
       values[0] = String(engine.nextIndex());
       baseValues = null;
       title = "Add Row";
-      hint = "Naya record local row ke tor par add hoga (table me sab se neeche). Index (A) khud fill hota hai — aap change bhi kar sakte hain. Save karne ke baad ye is browser me save rehta hai.";
+      hint = "Naya record local row ke tor par add hoga (table me sab se neeche). Index (A) khud fill hota hai — aap change bhi kar sakte hain. ƒ wale formula columns save par live calculate honge. Save karne ke baad ye is browser me save rehta hai.";
     } else {
       values = engine.getRowValues(ref);
       if (ref < engine.nBase) {
         baseValues = new Array(nCols);
         for (let c = 0; c < nCols; c++) baseValues[c] = engine.getBaseValue(ref, c);
         title = "Edit Row (sheet row)";
-        hint = `Sheet row #${fmtInt(ref + 1)} edit ho rahi hai. Jo cells change karenge wo local edits me save honge (highlight honge); "Reset local changes" se original value wapis aa jayegi.`;
+        hint = `Sheet row #${fmtInt(ref + 1)} edit ho rahi hai. Jo cells change karenge wo local edits me save honge (highlight honge); "Reset local changes" se original value wapis aa jayegi. ƒ formula cells locked hain aur input edit karne par live recalculate hote hain.`;
       } else {
         baseValues = values.slice();
         title = "Edit Local Row";
-        hint = "Ye local row (add / import ki hui) edit ho rahi hai. Save karne par change is browser me save rahega.";
+        hint = "Ye local row (add / import ki hui) edit ho rahi hai. Save karne par change is browser me save rahega. ƒ formula columns auto calculate hote hain; AT/BH jaise sparse columns aap edit kar sakte hain.";
       }
     }
     rowBaseValues = baseValues;
@@ -525,11 +551,20 @@
     const parts = [];
     for (let c = 0; c < nCols; c++) {
       const col = engine.cols[c];
-      const changed = baseValues && values[c] !== baseValues[c];
-      const listAttr = datalistCols.has(c) ? ` list="dl_${c}"` : "";
-      parts.push(`<label data-col="${c}"${changed ? ' class="field-changed"' : ""}>` +
-        `<span>${esc(col.header || "(blank)")}<span class="f-col">${esc(colX(c))}</span></span>` +
-        `<input id="rf_${c}" data-col="${c}" type="text" autocomplete="off" spellcheck="false" value="${escAttr(values[c])}"${listAttr} />` +
+      const isFormula = ref === null ? engine.isLocalFormulaCol(c) : engine.isFormulaCell(ref, c);
+      const changed = !isFormula && baseValues && values[c] !== baseValues[c];
+      const listAttr = datalistCols.has(c) && !isFormula ? ` list="dl_${c}"` : "";
+      const labelCls = [];
+      if (changed) labelCls.push("field-changed");
+      if (isFormula) labelCls.push("field-formula");
+      const labelAttr = labelCls.length ? ` class="${labelCls.join(" ")}"` : "";
+      const fxBadge = isFormula ? `<span class="f-fx" title="Live formula — auto calculated, not editable">ƒ</span>` : "";
+      const roAttr = isFormula
+        ? ` readonly tabindex="-1" title="Live formula cell — value auto calculate hoti hai"` + (values[c] === "" ? ` placeholder="ƒ auto"` : "")
+        : "";
+      parts.push(`<label data-col="${c}"${labelAttr}>` +
+        `<span>${esc(col.header || "(blank)")}<span class="f-col">${esc(colX(c))}</span>${fxBadge}</span>` +
+        `<input id="rf_${c}" data-col="${c}" type="text" autocomplete="off" spellcheck="false" value="${escAttr(values[c])}"${listAttr}${roAttr} />` +
         `</label>`);
     }
     $("rowFormGrid").innerHTML = parts.join("");
@@ -1688,11 +1723,11 @@
 
   async function boot() {
     bindEvents();
-    $("loaderBar").style.width = "5%";
+    $("loaderBar").style.width = "3%";
     $("loaderMsg").textContent = "Fetching dataset (data/all.bin.gz, ~20.5 MB)…";
     try {
       await engine.load("data/all.bin.gz", (frac, received, total) => {
-        const pct = Math.max(2, Math.round(frac * 100));
+        const pct = Math.max(3, Math.round(frac * 45));
         $("loaderBar").style.width = pct + "%";
         if (frac >= 0.98) {
           $("loaderMsg").textContent = "Decompressing 79 MB dataset in browser…";
@@ -1715,7 +1750,7 @@
 
     $("loaderTitle").textContent = "Opening local changes…";
     $("loaderMsg").textContent = "Reading IndexedDB…";
-    $("loaderBar").style.width = "99%";
+    $("loaderBar").style.width = "46%";
     await tick();
     try {
       await engine.initDB();
@@ -1723,6 +1758,38 @@
     } catch (err) {
       console.warn("Local storage load failed, continuing with original data", err);
     }
+
+    $("loaderTitle").textContent = "Loading lookup sheets…";
+    $("loaderMsg").textContent = "Fetching Sheet3, Sheet2, arival, ATEMPT & external caches…";
+    $("loaderBar").style.width = "48%";
+    await tick();
+    try {
+      if (!window.HubFormulas) throw new Error("Formula engine (js/formulas.js) load nahi hua.");
+      const F = window.HubFormulas;
+      await F.load((done, total, meta) => {
+        const pct = 48 + Math.round((Math.max(0, done - 1) / Math.max(1, total)) * 20);
+        $("loaderBar").style.width = pct + "%";
+        $("loaderMsg").textContent = `Loading lookup sheet ${done}/${total}: ${meta.sheet} (${meta.file})…`;
+      });
+      $("loaderTitle").textContent = "Recalculating live formulas…";
+      $("loaderMsg").textContent = "NOW() ke sath 255,618 rows ke formulas calculate ho rahe hain…";
+      $("loaderBar").style.width = "70%";
+      await tick();
+      await engine.attachFormulas(F);
+    } catch (err) {
+      console.error(err);
+      $("loaderTitle").textContent = "Failed to load live formulas";
+      $("loaderMsg").textContent = (err && err.message ? err.message : String(err)) +
+        " — Check karein ke data/sheets/ folder (manifest.json, Sheet3.json.gz, etc.) server par mojood hai.";
+      const sp = document.querySelector("#loader .spinner");
+      if (sp) sp.style.display = "none";
+      const pr = document.querySelector("#loader .progress");
+      if (pr) pr.style.display = "none";
+      return;
+    }
+
+    $("loaderBar").style.width = "96%";
+    await tick();
 
     IDX.index = engine.colIndex.index;
     IDX.cn = engine.colIndex.cn;

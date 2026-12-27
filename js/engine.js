@@ -40,6 +40,12 @@
       this._nextIndex = null;
       this._tokCache = new Map();
       this.colIndex = {};
+      this.formulas = null;          // HubFormulas singleton once attached
+      this.formulaInfo = null;       // cached column/mask metadata
+      this._formulaMaps = null;      // D:D / BP:BP lookup maps
+      this._formulaLastRecalc = null;
+      this.baseColMasks = null;      // per column: 1 = all base rows, Uint8Array = partial mask
+      this.localFormulaFlags = null; // per column: 1 = auto formula on local rows
     }
 
     /* ---------------- loading ---------------- */
@@ -193,6 +199,122 @@
       this._nextIndex = null;
     }
 
+    /* ---------------- live formulas integration ---------------- */
+
+    /**
+     * Attach the formula engine: build per-column formula masks from the original
+     * base data, drop any stale edits on formula cells, then run a full recalc.
+     */
+    async attachFormulas(F) {
+      if (!F) return null;
+      this.formulas = F;
+      const info = F.getInfo(this);
+      this.formulaInfo = info;
+      const cols = this.cols;
+      const n = this.nBase;
+      const colBO = cols[info.c.sBO], colAT = cols[info.c.sAT], colBH = cols[info.c.sBH];
+      const bp = new Uint8Array(n);
+      const bq = new Uint8Array(n);
+      const at = new Uint8Array(n);
+      const bh = new Uint8Array(n);
+      const urlPrefix = F.URL_PREFIX || "";
+      for (let i = 0; i < n; i++) {
+        if (colBO.dict[colBO.ids[i]] !== "") { bp[i] = 1; bq[i] = 1; }
+        const atv = colAT.dict[colAT.ids[i]];
+        if (atv && atv.lastIndexOf(urlPrefix, 0) === 0) at[i] = 1;
+        if (colBH.dict[colBH.ids[i]] !== "") bh[i] = 1;
+      }
+      info.masks = { at, bh, bp, bq };
+      const bm = info.baseMaskByCol || (info.baseMaskByCol = new Map());
+      bm.clear();
+      bm.set(info.c.sAT, at);
+      bm.set(info.c.sBH, bh);
+      bm.set(info.c.sBP, bp);
+      bm.set(info.c.sBQ, bq);
+
+      // per-column fast lookup masks
+      const baseColMasks = new Array(cols.length).fill(null);
+      for (const d of info.fullBase) baseColMasks[d.c] = 1;
+      for (const d of info.sparseBase) {
+        if (baseColMasks[d.c] !== 1) baseColMasks[d.c] = info.masks[d.maskName];
+      }
+      this.baseColMasks = baseColMasks;
+      const localFlags = new Uint8Array(cols.length);
+      for (const d of info.autoLocal) localFlags[d.c] = 1;
+      this.localFormulaFlags = localFlags;
+
+      // remove stale edits on formula cells (old versions allowed editing them)
+      const cleanEntries = [];
+      for (const [ref, ed] of Array.from(this.edits.entries())) {
+        let changedEdit = false;
+        for (const k of Object.keys(ed)) {
+          if (this.isFormulaCell(ref, Number(k))) {
+            delete ed[k];
+            changedEdit = true;
+          }
+        }
+        if (changedEdit) {
+          if (Object.keys(ed).length) cleanEntries.push([ref, ed]);
+          else { this.edits.delete(ref); cleanEntries.push([ref, null]); }
+        }
+      }
+      if (this.db && cleanEntries.length) {
+        const chunk = 1500;
+        for (let s = 0; s < cleanEntries.length; s += chunk) {
+          const tx = this.db.transaction(STORE_EDITS, "readwrite");
+          const st = tx.objectStore(STORE_EDITS);
+          for (let j = s; j < Math.min(cleanEntries.length, s + chunk); j++) {
+            const [ref, ed] = cleanEntries[j];
+            if (ed) st.put({ k: ref, cols: ed }); else st.delete(ref);
+          }
+          await txDone(tx);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      const stamp = F.recalcAll(this);
+      this._formulaLastRecalc = stamp;
+      return stamp;
+    }
+
+    isFormulaCell(ref, c) {
+      const info = this.formulaInfo;
+      if (!info) return false;
+      if (ref < this.nBase) {
+        const m = this.baseColMasks ? this.baseColMasks[c] : null;
+        if (!m) return false;
+        return m === 1 ? true : !!m[ref];
+      }
+      return !!(this.localFormulaFlags && this.localFormulaFlags[c]);
+    }
+
+    isFormulaCol(c) {
+      const info = this.formulaInfo;
+      return !!(info && info.allFormulaColSet && info.allFormulaColSet.has(c));
+    }
+
+    isLocalFormulaCol(c) {
+      return !!(this.localFormulaFlags && this.localFormulaFlags[c]);
+    }
+
+    _stripLocalFormulaValues(vals) {
+      const flags = this.localFormulaFlags;
+      if (!flags) return;
+      for (let c = 0; c < flags.length; c++) if (flags[c]) vals[c] = "";
+    }
+
+    formulaStatus() {
+      if (!this.formulas || !this.formulas.loaded) return { loaded: false };
+      const st = this._formulaLastRecalc || {};
+      return {
+        loaded: true,
+        ms: st.ms || 0,
+        now: st.now || 0,
+        nowDate: st.nowDate || this.formulas.nowDateStr(),
+        lookupSheets: (this.formulas.sheetList || []).filter((s) => s.loaded),
+      };
+    }
+
     async _setMeta(k, v) {
       if (!this.db) return;
       const tx = this.db.transaction(STORE_META, "readwrite");
@@ -324,6 +446,8 @@
     async addRow(values) {
       const vals = new Array(this.cols.length);
       for (let c = 0; c < vals.length; c++) vals[c] = values[c] == null ? "" : String(values[c]);
+      if (vals[0] !== undefined && vals[0] === "") vals[0] = String(this.nextIndex());
+      this._stripLocalFormulaValues(vals);
       const rec = { id: this.nextLocalId++, values: vals };
       if (this.db) {
         const tx = this.db.transaction(STORE_ROWS, "readwrite");
@@ -334,16 +458,26 @@
       this.local.push(rec);
       const n0 = Number(vals[0]);
       if (Number.isFinite(n0) && this._nextIndex != null && n0 >= this._nextIndex) this._nextIndex = n0 + 1;
-      return this.nBase + this.local.length - 1;
+      const ref = this.nBase + this.local.length - 1;
+      if (this.formulas && this.formulas.loaded) {
+        this.formulas.recalcRow(this, ref);
+        this.formulas.refreshLookups(this);
+      }
+      return ref;
     }
 
     async updateRow(ref, newValues) {
       const nCols = this.cols.length;
       let changed = 0;
+      const info = this.formulaInfo;
+      const crossCols = info ? [info.c.sD, info.c.sBO, info.c.sBP] : null;
       if (ref < this.nBase) {
         const cur = this.edits.get(ref);
         const ed = cur ? Object.assign({}, cur) : {};
+        const oldCross = crossCols ? crossCols.map((cc) =>
+          Object.prototype.hasOwnProperty.call(ed, cc) ? ed[cc] : this.cols[cc].dict[this.cols[cc].ids[ref]]) : null;
         for (let c = 0; c < nCols; c++) {
+          if (this.isFormulaCell(ref, c)) continue;
           const nv = newValues[c] == null ? "" : String(newValues[c]);
           const baseVal = this.cols[c].dict[this.cols[c].ids[ref]];
           const had = Object.prototype.hasOwnProperty.call(ed, c);
@@ -354,6 +488,14 @@
             changed++;
           }
         }
+        let crossChanged = false;
+        if (crossCols && changed > 0) {
+          for (let i = 0; i < crossCols.length; i++) {
+            const cc = crossCols[i];
+            const curV = Object.prototype.hasOwnProperty.call(ed, cc) ? ed[cc] : this.cols[cc].dict[this.cols[cc].ids[ref]];
+            if (curV !== oldCross[i]) { crossChanged = true; break; }
+          }
+        }
         if (Object.keys(ed).length) this.edits.set(ref, ed); else this.edits.delete(ref);
         if (this.db) {
           const tx = this.db.transaction(STORE_EDITS, "readwrite");
@@ -361,13 +503,30 @@
           else tx.objectStore(STORE_EDITS).delete(ref);
           await txDone(tx);
         }
+        if (this.formulas && this.formulas.loaded && changed > 0) {
+          this.formulas.recalcRow(this, ref);
+          if (crossChanged) this.formulas.refreshLookups(this);
+        }
       } else {
         const lr = this.local[ref - this.nBase];
         if (!lr) return 0;
+        const oldCross = crossCols ? crossCols.map((cc) => lr.values[cc] == null ? "" : String(lr.values[cc])) : null;
         const nv = new Array(nCols);
         for (let c = 0; c < nCols; c++) {
+          if (this.isLocalFormulaCol(c)) {
+            nv[c] = lr.values[c] == null ? "" : lr.values[c];
+            continue;
+          }
           nv[c] = newValues[c] == null ? "" : String(newValues[c]);
           if (nv[c] !== lr.values[c]) changed++;
+        }
+        let crossChanged = false;
+        if (crossCols && changed > 0) {
+          for (let i = 0; i < crossCols.length; i++) {
+            const cc = crossCols[i];
+            const curV = nv[cc] == null ? "" : nv[cc];
+            if (curV !== oldCross[i]) { crossChanged = true; break; }
+          }
         }
         lr.values = nv;
         const n0 = Number(nv[0]);
@@ -376,6 +535,10 @@
           const tx = this.db.transaction(STORE_ROWS, "readwrite");
           tx.objectStore(STORE_ROWS).put({ id: lr.id, values: nv });
           await txDone(tx);
+        }
+        if (this.formulas && this.formulas.loaded && changed > 0) {
+          this.formulas.recalcRow(this, ref);
+          if (crossChanged) this.formulas.refreshLookups(this);
         }
       }
       return changed;
@@ -391,6 +554,7 @@
           if (hadEdit) tx.objectStore(STORE_EDITS).delete(ref);
           await txDone(tx);
         }
+        if (this.formulas && this.formulas.loaded) this.formulas.refreshLookups(this);
         return true;
       }
       const idx = ref - this.nBase;
@@ -401,6 +565,7 @@
         tx.objectStore(STORE_ROWS).delete(removed.id);
         await txDone(tx);
       }
+      if (this.formulas && this.formulas.loaded) this.formulas.refreshLookups(this);
       return true;
     }
 
@@ -418,6 +583,9 @@
         tx.objectStore(STORE_DELETED).clear();
         tx.objectStore(STORE_META).clear();
         await txDone(tx);
+      }
+      if (this.formulas && this.formulas.loaded) {
+        this._formulaLastRecalc = this.formulas.recalcAll(this);
       }
     }
 
@@ -455,17 +623,25 @@
       const nextIdx = this.nextIndex();
       let idxCounter = nextIdx;
       const prep = new Array(nRows);
+      const localFlags = this.localFormulaFlags;
       for (let i = 0; i < nRows; i++) {
         const src = rowValuesList[i] || [];
         const vals = new Array(nCols);
-        for (let c = 0; c < nCols; c++) vals[c] = src[c] == null ? "" : String(src[c]);
+        for (let c = 0; c < nCols; c++) {
+          vals[c] = (localFlags && localFlags[c]) ? "" : (src[c] == null ? "" : String(src[c]));
+        }
         if (autoIndex && vals[0] === "") vals[0] = String(idxCounter++);
         const n0 = Number(vals[0]);
         if (Number.isFinite(n0) && n0 >= idxCounter) idxCounter = n0 + 1;
         prep[i] = vals;
       }
       this._nextIndex = idxCounter;
+      const startLocalIdx = this.local.length;
       await this._appendPrepared(prep, opts.onProgress);
+      if (this.formulas && this.formulas.loaded && nRows) {
+        this.formulas.recalcLocalRange(this, this.nBase + startLocalIdx, this.nBase + this.local.length);
+        this.formulas.refreshLookups(this);
+      }
       return { added: nRows, updated: 0, skipped: 0 };
     }
 
@@ -502,6 +678,14 @@
       let added = 0, updated = 0, skipped = 0, unchanged = 0;
       let idxCounter = this.nextIndex();
 
+      const baseColMasks = this.baseColMasks;
+      const localFlags = this.localFormulaFlags;
+      const info = this.formulaInfo;
+      const crossCols = info ? [info.c.sD, info.c.sBO, info.c.sBP] : null;
+      const hasFormulaEngine = !!(this.formulas && this.formulas.loaded);
+      const startLocalLen = this.local.length;
+      let crossNeeded = false;
+
       for (let r = 0; r < nRows; r++) {
         const src = rowValuesList[r] || [];
         const incoming = new Array(nCols);
@@ -516,8 +700,13 @@
               const cur = this.edits.get(ref);
               ed = cur ? Object.assign({}, cur) : {};
             }
+            const baseVals = (cc) => Object.prototype.hasOwnProperty.call(ed, cc)
+              ? ed[cc] : this.cols[cc].dict[this.cols[cc].ids[ref]];
+            const oldCross = crossCols ? crossCols.map(baseVals) : null;
             let didChange = false;
             for (let c = 0; c < nCols; c++) {
+              const fm = baseColMasks ? baseColMasks[c] : null;
+              if (fm === 1 || (fm && fm[ref])) continue;
               const nv = incoming[c];
               if (keepEmpty && nv === "") continue;
               const had = Object.prototype.hasOwnProperty.call(ed, c);
@@ -527,22 +716,44 @@
               if (nv === baseVal) delete ed[c]; else ed[c] = nv;
               didChange = true;
             }
-            if (didChange) { touchedEdits.set(ref, ed); updated++; }
-            else if (!touchedEdits.has(ref)) unchanged++;
+            if (didChange) {
+              touchedEdits.set(ref, ed);
+              updated++;
+              if (crossCols) {
+                for (let i = 0; i < crossCols.length; i++) {
+                  if (baseVals(crossCols[i]) !== oldCross[i]) { crossNeeded = true; break; }
+                }
+              }
+            } else if (!touchedEdits.has(ref)) unchanged++;
           } else {
-            const lr = this.local[ref - this.nBase];
+            const li = ref - this.nBase;
+            const virtual = li >= this.local.length;
+            const lrVals = virtual ? newRows[li - this.local.length] : this.local[li].values;
+            const oldCross = crossCols ? crossCols.map((cc) => lrVals[cc] == null ? "" : String(lrVals[cc])) : null;
             let didChange = false;
             for (let c = 0; c < nCols; c++) {
+              if (localFlags && localFlags[c]) continue;
               const nv = incoming[c];
               if (keepEmpty && nv === "") continue;
-              if (lr.values[c] !== nv) { lr.values[c] = nv; didChange = true; }
+              if (lrVals[c] !== nv) { lrVals[c] = nv; didChange = true; }
             }
-            if (didChange) { dirtyLocal.add(ref); updated++; }
-            else unchanged++;
+            if (didChange) {
+              if (!virtual) dirtyLocal.add(ref);
+              updated++;
+              if (crossCols) {
+                for (let i = 0; i < crossCols.length; i++) {
+                  const cc = crossCols[i];
+                  if (String(lrVals[cc] == null ? "" : lrVals[cc]) !== oldCross[i]) { crossNeeded = true; break; }
+                }
+              }
+            } else unchanged++;
           }
         } else {
           if (onlyExisting) { skipped++; continue; }
-          const vals = incoming.slice();
+          const vals = new Array(nCols);
+          for (let c = 0; c < nCols; c++) {
+            vals[c] = (localFlags && localFlags[c]) ? "" : incoming[c];
+          }
           if (autoIndex && vals[0] === "") vals[0] = String(idxCounter++);
           const n0 = Number(vals[0]);
           if (Number.isFinite(n0) && n0 >= idxCounter) idxCounter = n0 + 1;
@@ -619,6 +830,18 @@
           await new Promise((res) => setTimeout(res, 0));
         }
         if (this.db) await this._setMeta("nextLocalId", this.nextLocalId);
+      }
+
+      if (hasFormulaEngine) {
+        const F = this.formulas;
+        if (touchedEdits.size) {
+          for (const ref of touchedEdits.keys()) F.recalcRow(this, ref);
+        }
+        for (const ref of dirtyLocal) F.recalcRow(this, ref);
+        if (newRows.length) {
+          F.recalcLocalRange(this, this.nBase + startLocalLen, this.nBase + this.local.length);
+        }
+        if (crossNeeded || newRows.length) F.refreshLookups(this);
       }
 
       return { added, updated, skipped, unchanged };
@@ -709,6 +932,7 @@
           const id = this.dictIndex(f.c).get(f.value);
           if (id === undefined) {
             alive = 0;
+            mask.fill(0);
             break;
           }
           const ids = col.ids;
@@ -723,7 +947,7 @@
           const dm = new Uint8Array(lower.length);
           let any = 0;
           for (let i = 1; i < lower.length; i++) if (lower[i].indexOf(f.text) !== -1) { dm[i] = 1; any++; }
-          if (!any) { alive = 0; break; }
+          if (!any) { alive = 0; mask.fill(0); break; }
           const ids = this.cols[f.c].ids;
           for (let i = 0; i < n; i++) {
             if (mask[i] && !dm[ids[i]]) { mask[i] = 0; alive--; }

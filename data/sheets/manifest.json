@@ -1,0 +1,174 @@
+{
+ "sourceFile": "master hub pn 10-oct-26.xlsx",
+ "generatedAt": "2026-12-27 05:02 UTC",
+ "note": "Lookup sheets for the live formula engine. Sheet3 is included under its original workbook name. External caches are prefixed with their external-link number. [2]Data is omitted because its lookup key column (Status) has zero matches in the 'all' sheet (formula AK resolves to 6 or 10).",
+ "sheets": [
+  {
+   "file": "Sheet3.json.gz",
+   "sheet": "Sheet3",
+   "kind": "internal",
+   "source": "xl/worksheets/sheet25.xml",
+   "rows": 8674,
+   "columns": [
+    "A",
+    "B",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "J",
+    "K",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "W",
+    "X",
+    "Y",
+    "AA",
+    "AB",
+    "AC",
+    "AE",
+    "AF",
+    "AH",
+    "AI",
+    "AJ",
+    "AK",
+    "AM",
+    "AN",
+    "AO"
+   ],
+   "loaded": true,
+   "usedBy": [
+    "AD",
+    "AI",
+    "AN",
+    "BB"
+   ],
+   "note": "Full Sheet3 (all non-empty columns A:AO) under its original workbook name; used by live VLOOKUPs."
+  },
+  {
+   "file": "Sheet2.json.gz",
+   "sheet": "Sheet2",
+   "kind": "internal",
+   "source": "xl/worksheets/sheet9.xml",
+   "rows": 36,
+   "columns": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K"
+   ],
+   "loaded": true,
+   "usedBy": [],
+   "note": "Same-workbook Sheet2 pivot (kept for completeness; formulas use [1]Sheet2 cache)."
+  },
+  {
+   "file": "arival.json.gz",
+   "sheet": "arival ",
+   "kind": "internal",
+   "source": "xl/worksheets/sheet16.xml",
+   "rows": 71008,
+   "columns": [
+    "A",
+    "B",
+    "C"
+   ],
+   "loaded": true,
+   "usedBy": [
+    "AF"
+   ],
+   "note": "Same-workbook 'arival ' sheet, columns A:C."
+  },
+  {
+   "file": "ATEMPT.json.gz",
+   "sheet": "ATEMPT",
+   "kind": "internal",
+   "source": "xl/worksheets/sheet19.xml",
+   "rows": 14719,
+   "columns": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F"
+   ],
+   "loaded": true,
+   "usedBy": [
+    "AP"
+   ],
+   "note": "Same-workbook ATEMPT sheet, columns A:F."
+  },
+  {
+   "file": "ext1-Sheet2.json.gz",
+   "sheet": "Sheet2",
+   "kind": "external-cache",
+   "source": "xl/externalLinks/externalLink1.xml#sheetId=4",
+   "rows": 2039,
+   "columns": [
+    "M",
+    "N",
+    "W",
+    "X"
+   ],
+   "loaded": true,
+   "usedBy": [
+    "U",
+    "AS"
+   ],
+   "note": "Cached external [1]Sheet2, columns M:N (pn days -> format) and W:X (city -> zone)."
+  },
+  {
+   "file": "ext3-Sheet3.json.gz",
+   "sheet": "Sheet3",
+   "kind": "external-cache",
+   "source": "xl/externalLinks/externalLink3.xml#sheetId=29",
+   "rows": 546,
+   "columns": [
+    "E",
+    "F",
+    "AE",
+    "AF"
+   ],
+   "loaded": true,
+   "usedBy": [
+    "BH",
+    "AL"
+   ],
+   "note": "Cached external [3]Sheet3, columns E:F and AE:AF."
+  },
+  {
+   "file": "ext6-Sheet1.json.gz",
+   "sheet": "Sheet1",
+   "kind": "external-cache",
+   "source": "xl/externalLinks/externalLink6.xml#sheetId=0",
+   "rows": 30661,
+   "columns": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H"
+   ],
+   "loaded": false,
+   "usedBy": [
+    "V (9 stray rows)"
+   ],
+   "note": "Cached external [6]Sheet1 (CN -> CourierDate); not loaded by the browser."
+  }
+ ]
+}

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=2" />
+  <link rel="stylesheet" href="css/style.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -23,6 +23,7 @@
       </div>
       <nav class="tabs" aria-label="Primary">
         <button class="tab active" data-view="table">Table</button>
+        <button class="tab" data-view="lastactivity">Last Activity</button>
         <button class="tab" data-view="data">Import / Export</button>
         <button class="tab" data-view="help">Help</button>
       </nav>
@@ -123,6 +124,7 @@
             <ul class="info-list">
               <li>File ke rows table me <strong>naye records</strong> ke tor par add hote hain.</li>
               <li>Headers auto-detect hote hain; import se pehle column mapping check / change kar sakte hain.</li>
+              <li><strong>Formula columns</strong> (ƒ) import file se ignore hote hain — naye rows ki formulas save/import ke baad live calculate hoti hain. <code>AT</code>/<code>BH</code> local rows me aap ka entered data rehta hai.</li>
               <li>Bulk add ke baad <strong>Export</strong> se backup zaroor le lein.</li>
             </ul>
           </article>
@@ -140,6 +142,7 @@
             <ul class="info-list">
               <li>Matching CN wali rows update hoti hain, baqi nayi rows add hoti hain.</li>
               <li>Import mode me "Only update existing rows" bhi choose kar sakte hain.</li>
+              <li><strong>Formula columns</strong> (ƒ) base rows ke liye ignore hote hain (locked formula cells); naye / local rows ki formulas khud recalculate hoti hain.</li>
               <li>CSV, Excel aur JSON (.json) teeno formats supported hain.</li>
             </ul>
           </article>
@@ -202,8 +205,28 @@
             <li><strong>Click any column header</strong> to sort (ascending / descending). Horizontal scroll karein — pehle columns screen par fix rehte hain.</li>
             <li><strong>Add Row</strong> / <strong>Edit</strong> / <strong>Delete</strong> local changes hain; <strong>Bulk Add from File</strong> se CSV / Excel / JSON ke records ek sath add hote hain.</li>
             <li><strong>Import &amp; Update</strong> file ke CN ko existing rows se match kar ke update karta hai aur naye CN add karta hai.</li>
-            <li><strong>Export</strong> — CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup.</li>
-            <li>Data static files se load hota hai (GitHub Pages) — koi server ya login required nahi.</li>
+            <li><strong>Export</strong> - CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup.</li>
+            <li><strong>Live Excel formulas</strong> — <code>C, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, BB, BC, BD, BE, BF</code> har row par live calculate hote hain; <code>AT, BH, BP, BQ</code> sheet ki formula rows par live hain. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. <span id="helpFormulaStatus" class="muted">loading…</span></li>
+            <li><strong>NOW() live hai</strong> — ageing, SLA, status dates har baar page load / recalc par current local date (<code>NOW()</code>) se calculate hote hain, is liye excel ke purane cached values se ageing har roz barhti hai.</li>
+            <li><strong>Local rows (add / import)</strong> — 26 auto formula columns khud calculate hoti hain; <code>A</code> index auto-number hota hai; <code>AT</code> / <code>BH</code> local rows me aap edit kar sakte hain. Base rows par formula cells edit nahi hoti.</li>
+            <li><strong>Last Activity</strong> tab - master file ki <code>last activity</code> sheet alag view mein dikhati hai (source: <code>data/last_activity.js</code>).</li>
+            <li>Data static files se load hota hai (GitHub Pages) - koi server ya login required nahi.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Lookup sheets (formulas ke liye)</h2>
+              <p class="muted">Workbook ki lookup sheets original names ke sath <code>data/sheets/</code> me packaged hain — <code>Sheet3</code> apne hi workbook name se load hoti hai.</p>
+            </div>
+          </div>
+          <ul class="info-list" id="helpLookupSheets">
+            <li class="muted">Loading info…</li>
+          </ul>
+          <ul class="info-list">
+            <li><code>Sheet3.json.gz</code> = original <strong>Sheet3</strong> (AD, AI, AN, BB formulas); same-workbook <code>Sheet2</code>, <code>arival </code>, <code>ATEMPT</code> bhi unke original names se hain.</li>
+            <li><code>ext1-Sheet2.json.gz</code> / <code>ext3-Sheet3.json.gz</code> = workbook ke cached external links <code>[1]Sheet2</code> aur <code>[3]Sheet3</code> (U, AS, BH, AL formulas). <code>ext6-Sheet1.json.gz</code> packaged hai magar load nahi hota (sirf 9 stray rows me use hota tha).</li>
+            <li>Sheet <code>all</code> ke inputs badalne par VLOOKUP / IF / DAYS / TEXT / RIGHT / CONCAT / IFERROR live evaluate hote hain; lookup files dubara generate karne ke liye <code>python scripts/build_sheets.py "path\to\workbook.xlsx"</code> chalayein.</li>
           </ul>
         </article>
         <article class="card">
@@ -228,9 +251,40 @@
                 <tr><td>V / W / X / Y / Z / AA</td><td>Last Activity / C. CITY / TYPE / CourierCode / Courier / BagNo</td><td>Last activity date, city, type, courier &amp; bag</td></tr>
                 <tr><td>AB / AC</td><td>REGIN / type 2</td><td>Region and shipment leg type</td></tr>
                 <tr><td>AD … BB</td><td>Top shipments, arrival ageing, arrival datde, ar days, jc status, l.a rang, last activity age, shipment SLA, Critical Clients, sla, shipment type, AMOUNT, NUM OF ATTEMPT, clarence, Remark a, clarence end, remarks, status check date, RD remarks, MEATING REMARKS, bag arrival date, email date, MEATING REMARKS 2, zain file, main station</td><td>Derived tracking / follow-up columns (same as sheet)</td></tr>
-                <tr><td>BC / BD / BE / BF</td><td>321 / 123 / 789 / short cn</td><td>Helper columns from the sheet</td></tr>
-                <tr><td>BG / BH</td><td>add / 123</td><td>Added date and station lookup</td></tr>
+                <tr><td>BC / BD / BE / BF</td><td>321 / 123 / 789 / short cn</td><td>Live formula helper columns (VLOOKUP D/BP, D=BP, RIGHT(D,10))</td></tr>
+                <tr><td>BG / BH</td><td>add / 123</td><td>Added date and station lookup (BH live formula on formula rows)</td></tr>
                 <tr><td>BO … BY</td><td>CN, DispatchDate, ArrivalDate, CourierDate, DeliveryDate, Status, CourierCode, Courier, BagNo, Origin, Destination</td><td>Right-side tracking columns (filled for the first 132,836 rows)</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- ================= LAST ACTIVITY VIEW ================= -->
+      <section class="view" id="view-lastactivity">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Last Activity</h2>
+              <p class="muted">Sheet <strong>last activity</strong> from master file — <span id="lastActivityMeta">loading…</span></p>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-ghost" id="lastActivityExportBtn" type="button">Export CSV</button>
+            </div>
+          </div>
+          <div class="toolbar" style="margin-bottom:12px;">
+            <div class="search-box" style="max-width:420px;flex:1;">
+              <input type="text" id="lastActivitySearch" placeholder="Search hub / status..." />
+            </div>
+            <div class="toolbar-right">
+              <span class="muted" id="lastActivityShowing"></span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="lastActivityTable">
+              <thead id="lastActivityHead"></thead>
+              <tbody id="lastActivityBody">
+                <tr><td class="muted" style="padding:18px;text-align:center;">Loading…</td></tr>
               </tbody>
             </table>
           </div>
@@ -296,6 +350,7 @@
           <label class="check" id="importKeepEmptyWrap"><input type="checkbox" id="importKeepEmpty" checked /> Empty cells in file do not overwrite existing values</label>
           <label class="check" id="importAutoIndexWrap"><input type="checkbox" id="importAutoIndex" checked /> Auto-fill empty index column (A)</label>
         </div>
+        <p class="hint">ƒ Formula columns file se ignore hoti hain: base rows ke formula cells locked hain, aur naye / local rows ki 26 formulas khud calculate hoti hain (AT/BH local rows me editable rehte hain).</p>
 
         <div id="importMapSection" hidden>
           <div class="section-head">
@@ -388,7 +443,10 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=2"></script>
-  <script src="js/app.js?v=2"></script>
+  <script src="js/engine.js?v=5"></script>
+  <script src="js/formulas.js?v=5"></script>
+  <script src="data/last_activity.js"></script>
+  <script src="js/last_activity.js"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

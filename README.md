@@ -11,12 +11,19 @@ GitHub Pages par host hone wali pure-client-side web app jo `master hub pn 10-oc
   - Tracking columns `BO:BY` (11 columns: `CN, DispatchDate, ArrivalDate, CourierDate, DeliveryDate, Status, CourierCode, Courier, BagNo, Origin, Destination` — first 132,835 rows me filled)
   - Sheet ke 6 bilkul khali helper columns `BI:BN` skip kiye gaye hain.
 - **Exact headers & values** — har column ka wahi header (duplicate names jaise `new cn`, `123`, `Origin`, `Destination`, `CourierCode`, `Courier`, `BagNo` bhi sheet ki tarah). Excel serial dates (`Booking Date`, `Pick Date`, `Last Activity`, `status check date`, `add`, `CourierDate`) readable ISO (`YYYY-MM-DD`) me convert ki gayi hain.
+- **Live Excel formulas** — `all` sheet ki formulas JavaScript me live evaluate hoti hain:
+  - Full-row auto columns: `C` (`CONCAT(B,",")`), `R`/`S` (`TEXT(Q,"mmm-yyyy")` / `TEXT(Q,"yyyy")`), `T` (`DAYS(NOW(),Q)`), `U` (`VLOOKUP(T,[1]Sheet2!M:N,2,0)`), `AB` (origin/city match), `AC` (type 2 leg), `AD` (`VLOOKUP(M,Sheet3!AH:AH,1,0)`), `AE`/`AF`/`AG`/`AH` (arrival date, days, jc status), `AI`/`AJ` (last-activity ageing + `Sheet3` lookup), `AK`, `AL`, `AN`, `AO` (amount type), `AP` (`ATEMPT` attempts), `BB` (`Sheet3` lookup), `BC`/`BD`/`BE`/`BF` (cross-row `D:D` / `BP:BP` lookups).
+  - Formula rows: `AT` (tracking URL), `BH` (station lookup), `BP` (`RIGHT(BO,10)`), `BQ` (`TEXT(BS,"HH:MM")`) — sirf unhi rows par jahan workbook me formula tha.
+  - `NOW()` browser ki **current local date** se aati hai; is liye ageing/SLA/status wale columns har page load aur edit par live recalculate hote hain (workbook ke purane cached values se days barh sakte hain).
+  - Formula cells modal me **ƒ** badge ke sath **read-only** hain; inputs edit karne par poora affected row + cross-row lookups foran recalc hote hain. Local (add/import) rows ki 26 auto formulas save/import ke baad calculate hoti hain; `AT`/`BH` local rows me aap edit kar sakte hain.
+  - Import/Update formula columns ignore karta hai (base formula cells lock hain; naye rows ki formulas khud banti hain). Export me calculated values jati hain.
+  - **Lookup sheets** `data/sheets/` me original workbook names ke sath packaged hain: `Sheet3.json.gz` (full **Sheet3**), `Sheet2.json.gz`, `arival.json.gz`, `ATEMPT.json.gz`, aur external-link caches `ext1-Sheet2.json.gz` (`[1]Sheet2`), `ext3-Sheet3.json.gz` (`[3]Sheet3`), `ext6-Sheet1.json.gz` (packaged, not loaded). `manifest.json` details/list deta hai jo Help tab me bhi dikhti hai.
 - **Search** — sab 71 columns par ek sath; multiple words likhein to sab words match hone zaroori hain (AND, kisi bhi column me).
 - **Filters** — quick dropdowns (Status, Origin, Destination, Pick Month, Year, TYPE), on/off **Column filters** row (har column ke neeche contains filter), aur active filters ke removable chips. "Clear filters" sab saaf kar deta hai.
 - **Sort** — kisi bhi column header par click: ascending → descending → off.
 - **Sticky columns** — pehla data column aur Actions column horizontally scroll karte waqt screen par fix rehte hain.
 - **Columns chooser** — 71 me se koi bhi columns hide/show karein (All / None / Core presets, search ke sath). Selection browser me yaad rehti hai.
-- **Add / Edit / Delete rows** — 71 fields ka form (dropdown suggestions ke sath). Local changes browser ki **IndexedDB** me save hote hain aur refresh ke baad bhi rehte hain. Edited rows amber, nayi (local) rows green dikhti hain. Add Row me index column (A) khud fill hota hai.
+- **Add / Edit / Delete rows** — 71 fields ka form (dropdown suggestions ke sath; live formula fields ƒ read-only). Local changes browser ki **IndexedDB** me save hote hain aur refresh ke baad bhi rehte hain. Edited rows amber, nayi (local) rows green dikhti hain. Add Row me index column (A) khud fill hota hai aur formula columns save par calculate hote hain.
 - **Bulk Add from File** — CSV / TSV / TXT / Excel (`.xlsx`, `.xls`) / JSON file se hazaron rows ek sath naye records ke tor par add karein.
   - Headers se **auto column mapping** (duplicate headers jaise do `new cn`, do `Origin`, `status`/`Status` bhi sahi map hote hain; har file column ka target manually change ho sakta hai; "Skip this column" option bhi hai).
   - Headerless files ke liye "First row contains column headers" uncheck karein (position ke mutabiq mapping).
@@ -26,7 +33,8 @@ GitHub Pages par host hone wali pure-client-side web app jo `master hub pn 10-oc
   - **CSV** (UTF-8 BOM, Excel-ready; full data ~113 MB, chunked download)
   - **JSON backup** (re-importable via Import & Update)
   - **Excel (.xlsx)** (max 30,000 rows per export; bare data ke liye CSV use karein)
-- **Reset local changes** — sab local add/edit/delete hata kar original `all` sheet data wapis.
+- **Reset local changes** — sab local add/edit/delete hata kar original `all` sheet data wapis aur formulas dobara live recalc.
+- **Last Activity tab** — master workbook ki `last activity` sheet alag view me (source: `data/last_activity.js`).
 - **No backend** — static files (GitHub Pages); koi login ya server nahi. Data browser me hi process hota hai.
 
 ## Local Run
@@ -39,7 +47,7 @@ python -m http.server 8791
 # browser me kholein: http://localhost:8791/
 ```
 
-Pehli dafa `data/all.bin.gz` (~20.5 MB) download + browser me decompress hoti hai (kuch seconds).
+Pehli dafa `data/all.bin.gz` (~20.5 MB) + lookup sheets (`data/sheets/`, ~1.5 MB compressed) download, decompress aur live formula recalc hoti hai (kuch seconds; loader progress dikhata hai).
 
 ## GitHub Pages Deployment
 
@@ -49,7 +57,7 @@ Repo: `hub-pn-manager` (branch `main`, root folder). Ek dafa push hone ke baad:
 gh auth login
 cd hub-pn-manager
 git add -A
-git commit -m "All sheet web app: full table, search, bulk add, import/update, export"
+git commit -m "All sheet web app: live Excel formulas, lookup sheets (Sheet3), table tools"
 gh repo create ahsanali52022-afk/hub-pn-manager --public --source . --remote origin --push
 gh api -X POST repos/ahsanali52022-afk/hub-pn-manager/pages -f "source[branch]=main" -f "source[path]=/"
 ```
@@ -70,17 +78,31 @@ python scripts/build_data.py "E:\master hub pn 10-oct-26.xlsx"
 python scripts/build_data.py "E:\master hub pn 10-oct-26.xlsx" --cache parse_cache.pkl
 ```
 
+- Lookup sheets (`Sheet3`, `Sheet2`, `arival `, `ATEMPT`, external caches) dobara generate karne ke liye:
+
+```powershell
+python scripts/build_sheets.py "E:\master hub pn 10-oct-26.xlsx"
+```
+
+  Ye `data/sheets/` me gzip JSON files + `manifest.json` banata hai. `Sheet3` apne original workbook name se scrape/load hoti hai; external caches `ext1-`, `ext3-`, `ext6-` prefix ke sath hain.
+
 ## Project Structure
 
 ```
-index.html               App shell (Table / Import-Export / Help tabs, modals)
-css/style.css            Styling (sticky table, modals, responsive)
-js/engine.js             Data engine: binary load, IndexedDB local store, filter/sort, bulk add/upsert
-js/app.js                UI wiring: table, search, filters, modals, import/export, mapping
-vendor/xlsx.full.min.js  SheetJS CE 0.20.3 (Excel read/write, Apache-2.0)
-data/all.bin.gz          Processed "all" sheet dataset (~20.5 MB)
-data/info.json           Column stats (human readable)
-scripts/build_data.py    Excel -> binary dataset builder
+index.html                   App shell (Table / Last Activity / Import-Export / Help tabs, modals)
+css/style.css                Styling (sticky table, modals, formula badges, responsive)
+js/engine.js                 Data engine: binary load, IndexedDB local store, filter/sort, bulk add/upsert, formula hooks
+js/formulas.js               Live Excel formula engine + lookup sheet loader (Sheet3, arival, ATEMPT, external caches)
+js/app.js                    UI wiring: table, search, filters, modals, import/export, mapping, formula read-only fields
+js/last_activity.js          Last Activity tab script
+vendor/xlsx.full.min.js      SheetJS CE 0.20.3 (Excel read/write, Apache-2.0)
+data/all.bin.gz              Processed "all" sheet dataset (~20.5 MB)
+data/info.json               Column stats (human readable)
+data/last_activity.js        Last Activity data
+data/sheets/                 Lookup sheets (Sheet3.json.gz etc.) + manifest.json
+scripts/build_data.py        Excel -> binary dataset builder
+scripts/build_sheets.py      Excel -> lookup sheet gzip JSON builder
+scripts/extract_last_activity.py  Last Activity extraction script
 ```
 
 ## Storage Details
