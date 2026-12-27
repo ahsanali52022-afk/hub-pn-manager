@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hub PN COD Manager</title>
+  <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/style.css?v=2" />
 </head>
 <body>
   <header class="topbar">
@@ -17,339 +17,378 @@
           </svg>
         </div>
         <div>
-          <h1>Hub PN COD Manager</h1>
-          <p id="subtitle">Master Hub PN data dashboard</p>
+          <h1>Hub PN Manager <span class="pill">ALL SHEET</span></h1>
+          <p id="subtitle">Master table · loading…</p>
         </div>
       </div>
       <nav class="tabs" aria-label="Primary">
-        <button class="tab active" data-view="dashboard">Dashboard</button>
-        <button class="tab" data-view="shipments">Shipments</button>
+        <button class="tab active" data-view="table">Table</button>
         <button class="tab" data-view="data">Import / Export</button>
+        <button class="tab" data-view="help">Help</button>
       </nav>
     </div>
   </header>
 
-  <main class="container">
-    <!-- KPI cards -->
-    <section class="kpis" id="kpis">
-      <article class="kpi">
-        <span class="kpi-label">Total Shipments <small>(monthly pivot)</small></span>
-        <strong class="kpi-value" id="kpiTotal">—</strong>
-        <span class="kpi-note" id="kpiTotalNote">—</span>
-      </article>
-      <article class="kpi">
-        <span class="kpi-label">Hubs</span>
-        <strong class="kpi-value" id="kpiHubs">—</strong>
-        <span class="kpi-note">Originating hubs in pivot</span>
-      </article>
-      <article class="kpi">
-        <span class="kpi-label">Top Hub</span>
-        <strong class="kpi-value" id="kpiTopHub">—</strong>
-        <span class="kpi-note" id="kpiTopHubNote">—</span>
-      </article>
-      <article class="kpi">
-        <span class="kpi-label">Master Records</span>
-        <strong class="kpi-value" id="kpiRecords">—</strong>
-        <span class="kpi-note" id="kpiRecordsNote">—</span>
-      </article>
-    </section>
-
-    <!-- Dashboard view -->
-    <section class="view active" id="view-dashboard">
-      <div class="grid-2">
-        <article class="card">
-          <div class="card-head">
-            <div>
-              <h2>Monthly Trend</h2>
-              <p class="muted">COD count by pick month</p>
-            </div>
-          </div>
-          <div id="monthChart" class="chart"></div>
-        </article>
-        <article class="card">
-          <div class="card-head">
-            <div>
-              <h2>Status Breakdown</h2>
-              <p class="muted">All hubs combined (status pivot)</p>
-            </div>
-          </div>
-          <div class="status-panel">
-            <div id="statusDonut" class="donut-wrap"></div>
-            <div id="statusLegend" class="legend"></div>
-          </div>
-        </article>
+  <main class="container wide">
+    <!-- Loading overlay -->
+    <div class="loader" id="loader">
+      <div class="loader-box">
+        <div class="spinner"></div>
+        <h2 id="loaderTitle">Loading master table…</h2>
+        <p id="loaderMsg">Fetching dataset…</p>
+        <div class="progress"><div class="progress-bar" id="loaderBar"></div></div>
       </div>
+    </div>
 
-      <div class="grid-2">
+    <div id="appContent" hidden>
+      <!-- ================= TABLE VIEW ================= -->
+      <section class="view active" id="view-table">
+        <article class="card table-card">
+          <div class="toolbar">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+              <input type="search" id="globalSearch" class="search-input" autocomplete="off" placeholder="Search all columns… CN, consignee, city, courier, status, remarks" />
+              <button class="search-clear" id="searchClear" aria-label="Clear search" hidden>✕</button>
+            </div>
+            <select id="qStatus" class="input input-sm" title="Filter by status"><option value="">All Status</option></select>
+            <select id="qOrigin" class="input input-sm" title="Filter by origin"><option value="">All Origin</option></select>
+            <select id="qDestination" class="input input-sm" title="Filter by destination"><option value="">All Destination</option></select>
+            <select id="qMonth" class="input input-sm" title="Filter by Pick Month"><option value="">All Pick Months</option></select>
+            <select id="qYear" class="input input-sm" title="Filter by Year"><option value="">All Years</option></select>
+            <select id="qType" class="input input-sm" title="Filter by TYPE"><option value="">All TYPE</option></select>
+            <button class="btn btn-ghost btn-sm" id="clearFiltersBtn">Clear filters</button>
+            <button class="btn btn-sm" id="toggleColFiltersBtn" title="Show a filter box under every column header">Column filters</button>
+            <button class="btn btn-sm" id="columnsBtn" title="Choose visible columns">Columns <span class="count-badge" id="columnsCount">71</span></button>
+          </div>
+
+          <div class="toolbar2">
+            <div class="actions">
+              <button class="btn btn-primary" id="addRowBtn">+ Add Row</button>
+              <button class="btn" id="bulkAddBtn">⇪ Bulk Add from File</button>
+              <button class="btn" id="importBtn">⇅ Import / Update</button>
+              <button class="btn" id="exportBtn">⇩ Export</button>
+            </div>
+            <div class="actions">
+              <button class="btn btn-sm btn-ghost" id="resetBtn" title="Discard local additions / edits / deletes">Reset local changes</button>
+            </div>
+          </div>
+
+          <div class="chips" id="activeFilters" hidden></div>
+
+          <div class="table-wrap" id="tableWrap">
+            <table class="sheet-table" id="dataTable">
+              <colgroup id="dataColgroup"></colgroup>
+              <thead id="dataThead"></thead>
+              <tbody id="dataTbody"></tbody>
+            </table>
+          </div>
+
+          <div class="table-foot">
+            <span class="muted" id="tableInfo">—</span>
+            <div class="pager">
+              <label class="muted pager-size">Rows
+                <select id="pageSize" class="input input-sm">
+                  <option value="25">25</option>
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                  <option value="200">200</option>
+                </select>
+              </label>
+              <button class="btn btn-sm" id="firstPage" title="First page">«</button>
+              <button class="btn btn-sm" id="prevPage">‹ Prev</button>
+              <span id="pageNum" class="page-num">1 / 1</span>
+              <button class="btn btn-sm" id="nextPage">Next ›</button>
+              <button class="btn btn-sm" id="lastPage" title="Last page">»</button>
+              <span class="pager-jump">Go to
+                <input type="number" id="pageJump" class="input input-sm" min="1" value="1" />
+              </span>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- ================= IMPORT / EXPORT VIEW ================= -->
+      <section class="view" id="view-data">
+        <div class="grid-2">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Bulk Add from File</h2>
+                <p class="muted">CSV, Excel (.xlsx/.xls) ya JSON file se naye records ek sath (bulk) add karein.</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="bulkAddBtn2">Choose File &amp; Bulk Add</button>
+            </div>
+            <ul class="info-list">
+              <li>File ke rows table me <strong>naye records</strong> ke tor par add hote hain.</li>
+              <li>Headers auto-detect hote hain; import se pehle column mapping check / change kar sakte hain.</li>
+              <li>Bulk add ke baad <strong>Export</strong> se backup zaroor le lein.</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Import &amp; Update</h2>
+                <p class="muted">File ke records ko CN ke mutabiq existing rows me update karein, naye CN add karein.</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="importBtn2">Choose File &amp; Import</button>
+            </div>
+            <ul class="info-list">
+              <li>Matching CN wali rows update hoti hain, baqi nayi rows add hoti hain.</li>
+              <li>Import mode me "Only update existing rows" bhi choose kar sakte hain.</li>
+              <li>CSV, Excel aur JSON (.json) teeno formats supported hain.</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Export Data</h2>
+                <p class="muted">Poora table ya current search / filter ka result download karein.</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="exportBtn2">Open Export Options</button>
+              <button class="btn" id="exportCsvQuick">Quick CSV (All Rows)</button>
+            </div>
+            <ul class="info-list">
+              <li><strong>CSV</strong> — Excel me directly khulti hai (UTF-8, commas/special characters safe).</li>
+              <li><strong>Excel (.xlsx)</strong> — filtered / chhote data ke liye best (bara data CSV me export karein).</li>
+              <li><strong>JSON</strong> — backup / dobara import karne ke liye.</li>
+              <li>Export me aap ke local changes (add / edit / delete) shamil hote hain.</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Local Data &amp; Storage</h2>
+                <p class="muted">Aap ki tabdeeliyan sirf isi browser me save hoti hain (IndexedDB).</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-danger" id="resetBtn2">Reset to Original Data</button>
+            </div>
+            <ul class="info-list">
+              <li>Original dataset <code>data/all.bin.gz</code> se load hota hai — sheet <strong>all</strong> ka exact data.</li>
+              <li>Add / edit / delete / import sab browser ki <strong>IndexedDB</strong> me save hote hain, refresh ke baad bhi rehte hain.</li>
+              <li>Dusre computer par le jane ke liye <strong>Export JSON / CSV</strong> karein aur wahan <strong>Import</strong> karein.</li>
+              <li>Reset karne se sab local changes hat jate hain aur original <strong>all</strong> sheet data wapis aa jata hai.</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- ================= HELP VIEW ================= -->
+      <section class="view" id="view-help">
         <article class="card">
           <div class="card-head">
             <div>
-              <h2>Top Hubs</h2>
-              <p class="muted">By total COD count</p>
+              <h2>About this app</h2>
+              <p class="muted">Sheet <strong>all</strong> — <span id="helpSource">master hub pn 10-oct-26.xlsx</span></p>
             </div>
           </div>
-          <div id="topHubsChart" class="chart"></div>
+          <ul class="info-list">
+            <li>This web app reproduces the <strong>all</strong> sheet as a searchable, editable table — every populated column of the sheet is included with the same header names and row values.</li>
+            <li>Sheet range <code>A1:BY255619</code>: left table <code>A:BH</code> (60 columns, 255,618 data rows) plus tracking columns <code>BO:BY</code> (11 columns, filled for the first 132,836 rows). Six completely empty helper columns <code>BI:BN</code> are skipped.</li>
+            <li>Date-formatted cells (Booking Date, Pick Date, Last Activity, arrival date, add, CourierDate) are converted from Excel serial numbers to <code>YYYY-MM-DD</code> for readability.</li>
+            <li><strong>Search</strong> works across all columns at once; combine multiple words (all words must match, in any column). Use the dropdowns or the <em>Column filters</em> row for column-specific filtering.</li>
+            <li><strong>Click any column header</strong> to sort (ascending / descending). Horizontal scroll karein — pehle columns screen par fix rehte hain.</li>
+            <li><strong>Add Row</strong> / <strong>Edit</strong> / <strong>Delete</strong> local changes hain; <strong>Bulk Add from File</strong> se CSV / Excel / JSON ke records ek sath add hote hain.</li>
+            <li><strong>Import &amp; Update</strong> file ke CN ko existing rows se match kar ke update karta hai aur naye CN add karta hai.</li>
+            <li><strong>Export</strong> — CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup.</li>
+            <li>Data static files se load hota hai (GitHub Pages) — koi server ya login required nahi.</li>
+          </ul>
         </article>
         <article class="card">
           <div class="card-head">
             <div>
-              <h2>Hub-wise Monthly</h2>
-              <p class="muted">Count of CN by pick month — click a column to sort</p>
+              <h2>Column guide (key columns)</h2>
+              <p class="muted">Sheet column letters are shown in each header tooltip and in the Columns dialog.</p>
             </div>
-            <input type="search" id="hubSearch" class="input input-sm" placeholder="Search hub…" />
           </div>
-          <div class="table-wrap table-tall">
-            <table class="data-table heatmap" id="hubMonthTable">
-              <thead></thead>
-              <tbody></tbody>
+          <div class="table-wrap" style="max-height:none">
+            <table class="data-table simple">
+              <thead><tr><th>Column</th><th>Header</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td>A</td><td>0</td><td>Row index (Sr#) — auto-filled for newly added rows</td></tr>
+                <tr><td>B / C / D / E</td><td>cn / cn, / new cn / new cn</td><td>CN number (with trailing comma variants and 10-digit short CN)</td></tr>
+                <tr><td>F / G</td><td>Origin / Destination</td><td>Origin and destination city / hub</td></tr>
+                <tr><td>H / I</td><td>Consignee / Consignee Address</td><td>Receiver name and address</td></tr>
+                <tr><td>J / K</td><td>Booking Date / Amount</td><td>Booking date and COD amount</td></tr>
+                <tr><td>L / M / N / O</td><td>Deposit Received / shipper A/C / SHIPPER / BRAND</td><td>Shipper and brand details</td></tr>
+                <tr><td>P</td><td>status</td><td>Current shipment status (DP, RO, NR, AC, …)</td></tr>
+                <tr><td>Q / R / S / T / U</td><td>Pick Date / Pick Month / Year / ageing / ageing 2</td><td>Pickup and ageing details</td></tr>
+                <tr><td>V / W / X / Y / Z / AA</td><td>Last Activity / C. CITY / TYPE / CourierCode / Courier / BagNo</td><td>Last activity date, city, type, courier &amp; bag</td></tr>
+                <tr><td>AB / AC</td><td>REGIN / type 2</td><td>Region and shipment leg type</td></tr>
+                <tr><td>AD … BB</td><td>Top shipments, arrival ageing, arrival datde, ar days, jc status, l.a rang, last activity age, shipment SLA, Critical Clients, sla, shipment type, AMOUNT, NUM OF ATTEMPT, clarence, Remark a, clarence end, remarks, status check date, RD remarks, MEATING REMARKS, bag arrival date, email date, MEATING REMARKS 2, zain file, main station</td><td>Derived tracking / follow-up columns (same as sheet)</td></tr>
+                <tr><td>BC / BD / BE / BF</td><td>321 / 123 / 789 / short cn</td><td>Helper columns from the sheet</td></tr>
+                <tr><td>BG / BH</td><td>add / 123</td><td>Added date and station lookup</td></tr>
+                <tr><td>BO … BY</td><td>CN, DispatchDate, ArrivalDate, CourierDate, DeliveryDate, Status, CourierCode, Courier, BagNo, Origin, Destination</td><td>Right-side tracking columns (filled for the first 132,836 rows)</td></tr>
+              </tbody>
             </table>
           </div>
         </article>
-      </div>
-
-      <article class="card">
-        <div class="card-head">
-          <div>
-            <h2>Hub × Status Matrix</h2>
-            <p class="muted">Count of CN by current status</p>
-          </div>
-          <input type="search" id="matrixSearch" class="input input-sm" placeholder="Search hub…" />
-        </div>
-        <div class="table-wrap table-tall">
-          <table class="data-table heatmap" id="hubStatusTable">
-            <thead></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </article>
-    </section>
-
-    <!-- Shipments view -->
-    <section class="view" id="view-shipments">
-      <article class="card">
-        <div class="card-head">
-          <div>
-            <h2>Master Shipment Records</h2>
-            <p class="muted" id="recordsMeta">—</p>
-          </div>
-          <div class="actions">
-            <button class="btn btn-primary" id="addRecordBtn">+ Add Record</button>
-            <button class="btn" id="exportCsvBtn">Export CSV</button>
-          </div>
-        </div>
-
-        <div class="filters" id="filters">
-          <input type="search" id="fSearch" class="input" placeholder="Search CN, origin, destination, client, brand, remarks…" />
-          <select id="fStatus" class="input"><option value="">All Status</option></select>
-          <select id="fOrigin" class="input"><option value="">All Origin</option></select>
-          <select id="fDestination" class="input"><option value="">All Destination</option></select>
-          <select id="fBrand" class="input"><option value="">All Brands</option></select>
-          <select id="fClient" class="input"><option value="">All Clients</option></select>
-          <select id="fYear" class="input"><option value="">All Years</option></select>
-          <select id="fMonth" class="input"><option value="">All Pick Months</option></select>
-          <select id="fType" class="input"><option value="">All Types</option></select>
-          <button class="btn btn-ghost" id="clearFiltersBtn">Clear</button>
-        </div>
-
-        <div class="table-wrap">
-          <table class="data-table" id="recordsTable">
-            <thead>
-              <tr>
-                <th>CN#</th>
-                <th>Origin</th>
-                <th>Destination</th>
-                <th>Booking Date</th>
-                <th class="num">COD Amount</th>
-                <th>Brand</th>
-                <th>Client</th>
-                <th>Status</th>
-                <th>Pick Month</th>
-                <th class="num">Ageing</th>
-                <th>PN Aging</th>
-                <th>Type</th>
-                <th>Pick Date</th>
-                <th class="actions-col">Actions</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div class="table-foot">
-          <span class="muted" id="pageInfo">—</span>
-          <div class="pager">
-            <select id="pageSize" class="input input-sm">
-              <option value="10">10 / page</option>
-              <option value="25" selected>25 / page</option>
-              <option value="50">50 / page</option>
-              <option value="100">100 / page</option>
-            </select>
-            <button class="btn btn-sm" id="prevPage">‹ Prev</button>
-            <span id="pageNum" class="page-num">1</span>
-            <button class="btn btn-sm" id="nextPage">Next ›</button>
-          </div>
-        </div>
-      </article>
-    </section>
-
-    <!-- Import/Export view -->
-    <section class="view" id="view-data">
-      <div class="grid-2">
-        <article class="card">
-          <div class="card-head">
-            <div>
-              <h2>Export Data</h2>
-              <p class="muted">Download your current records (with edits) for backup or Excel</p>
-            </div>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-primary" id="exportCsvBtn2">Download Records CSV</button>
-            <button class="btn" id="exportJsonBtn">Download Backup JSON</button>
-            <button class="btn" id="exportSummaryCsvBtn">Download Summary CSV</button>
-          </div>
-          <p class="hint">CSV Excel me directly khul jayegi. Backup JSON se poora data restore ho sakta hai.</p>
-        </article>
-
-        <article class="card">
-          <div class="card-head">
-            <div>
-              <h2>Import Data</h2>
-              <p class="muted">CSV ya JSON backup import karein</p>
-            </div>
-          </div>
-          <div class="btn-row">
-            <label class="btn btn-primary file-btn">
-              Import CSV / JSON
-              <input type="file" id="importFile" accept=".csv,.json,text/csv,application/json" hidden />
-            </label>
-            <button class="btn btn-danger" id="resetDataBtn">Reset to Original Data</button>
-          </div>
-          <p class="hint">Import karne par matching CN# update aur naye CN# add honge. Original data reset button se wapis aa jata hai.</p>
-          <div id="importMsg" class="msg"></div>
-        </article>
-      </div>
-
-      <article class="card">
-        <div class="card-head">
-          <div>
-            <h2>How data is stored</h2>
-            <p class="muted">Browser-based data management — no server required</p>
-          </div>
-        </div>
-        <ul class="info-list">
-          <li>All record edits (add / edit / delete) are saved in this browser's <strong>localStorage</strong> as a small change-log, so they stay after refresh.</li>
-          <li>The dashboard summary comes from the <strong>hub pn data</strong> pivot sheet (Hub-wise monthly &amp; status counts).</li>
-          <li>The Shipments tab uses the <strong>refresh</strong> sheet (34,853 CN records) plus the <strong>master data</strong> sheet records — 34,862 records total.</li>
-          <li>Use <strong>Export CSV</strong> to open in Excel, and <strong>Import</strong> to update/add records by CN# on another device/browser.</li>
-          <li>To update the original dataset, replace <code>data/records.js</code> / <code>data/summary.js</code> and push to GitHub.</li>
-        </ul>
-      </article>
-    </section>
+      </section>
+    </div>
   </main>
 
   <footer class="footer">
-    <div class="container footer-inner">
-      <span id="footerSource">Source: master hub pn 10-oct-26.xlsx</span>
+    <div class="container wide footer-inner">
+      <span id="footerSource">Source: master hub pn 10-oct-26.xlsx · sheet "all"</span>
       <span id="footerMeta"></span>
     </div>
   </footer>
 
-  <!-- Record modal -->
-  <div class="modal-backdrop" id="modalBackdrop" hidden>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <!-- ================= ROW MODAL ================= -->
+  <div class="modal-backdrop" id="rowModal" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="rowModalTitle">
       <div class="modal-head">
-        <h3 id="modalTitle">Add Record</h3>
-        <button class="icon-btn" id="modalClose" aria-label="Close">✕</button>
+        <h3 id="rowModalTitle">Add Row</h3>
+        <button class="icon-btn" id="rowModalClose" aria-label="Close">✕</button>
       </div>
-      <form id="recordForm" class="modal-body">
-        <div class="form-grid">
-          <label>CN#
-            <input class="input" name="cn" required placeholder="e.g. AL761177455" />
-          </label>
-          <label>Status
-            <select class="input" name="status">
-              <option value="">—</option>
-              <option>AC</option><option>AR</option><option>DC</option><option>DP</option>
-              <option>FW</option><option>IT</option><option>NR</option><option>PN</option>
-              <option>RC</option><option>RO</option><option>SP</option>
-            </select>
-          </label>
-          <label>Origin
-            <input class="input" name="origin" list="originList" />
-          </label>
-          <label>Destination
-            <input class="input" name="destination" />
-          </label>
-          <label>Brand
-            <input class="input" name="brand" placeholder="e.g. Normal Brand (A)" />
-          </label>
-          <label>Client
-            <input class="input" name="client" />
-          </label>
-          <label>Booking Date
-            <input class="input" name="bookingDate" type="date" />
-          </label>
-          <label>Pick Date
-            <input class="input" name="pickDate" type="date" />
-          </label>
-          <label>Pick Month
-            <input class="input" name="pickMonth" placeholder="e.g. Nov-2023" />
-          </label>
-          <label>Year
-            <input class="input" name="year" placeholder="e.g. 2023" />
-          </label>
-          <label>COD Amount
-            <input class="input" name="amount" type="number" min="0" step="1" />
-          </label>
-          <label>Deposit Received
-            <input class="input" name="depositReceived" />
-          </label>
-          <label>Ageing (days)
-            <input class="input" name="ageing" type="number" min="0" step="1" />
-          </label>
-          <label>PN Aging
-            <select class="input" name="pnAging">
-              <option value="">—</option>
-              <option>1 Day</option>
-              <option>2 Day</option>
-              <option>3 Day</option>
-              <option>4-6 Days</option>
-              <option>7-8 Day</option>
-              <option>8+ Days (LOSS)</option>
-            </select>
-          </label>
-          <label>Type
-            <select class="input" name="type">
-              <option value="">—</option>
-              <option>Forward</option>
-              <option>Return</option>
-            </select>
-          </label>
-          <label>Company Acc#
-            <input class="input" name="companyAcc" />
-          </label>
-          <label>Final Status
-            <input class="input" name="finalStatus" placeholder="e.g. Return to Origin" />
-          </label>
-          <label>City
-            <input class="input" name="city" />
-          </label>
-          <label class="span-2">Remarks
-            <input class="input" name="remarks" />
-          </label>
+      <form id="rowForm">
+        <div class="modal-body modal-scroll">
+          <p class="hint" id="rowModalHint"></p>
+          <div class="form-grid form-grid-3" id="rowFormGrid"></div>
         </div>
         <div class="modal-foot">
-          <button type="button" class="btn btn-ghost" id="modalCancel">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Record</button>
+          <button type="button" class="btn btn-ghost" id="rowModalCancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="rowModalSave">Save Row</button>
         </div>
       </form>
     </div>
   </div>
 
-  <datalist id="originList"></datalist>
+  <!-- ================= IMPORT MODAL ================= -->
+  <div class="modal-backdrop" id="importModal" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+      <div class="modal-head">
+        <h3 id="importTitle">Bulk Add from File</h3>
+        <button class="icon-btn" id="importClose" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body modal-scroll">
+        <p class="hint" id="importModeDesc"></p>
+
+        <div class="dropzone" id="importDropzone">
+          <input type="file" id="importFileInput" accept=".csv,.tsv,.txt,.xlsx,.xls,.json,text/csv,application/json" hidden />
+          <div class="dz-icon">⇪</div>
+          <div>
+            <strong id="importDzTitle">Choose a file or drop it here</strong>
+            <p class="muted">CSV, TSV, Excel (.xlsx / .xls) or JSON — max recommended ~50,000 rows per import</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="importChooseBtn">Choose File</button>
+        </div>
+        <div class="file-info" id="importFileInfo" hidden></div>
+
+        <div class="import-options" id="importOptions" hidden>
+          <label class="check"><input type="checkbox" id="importHeader" checked /> First row contains column headers</label>
+          <label class="check" id="importMatchWrap"><span>Match existing rows by</span>
+            <select id="importMatchCol" class="input input-sm"></select>
+          </label>
+          <label class="check" id="importNoNewWrap"><input type="checkbox" id="importNoNew" /> Only update existing rows (skip new rows)</label>
+          <label class="check" id="importKeepEmptyWrap"><input type="checkbox" id="importKeepEmpty" checked /> Empty cells in file do not overwrite existing values</label>
+          <label class="check" id="importAutoIndexWrap"><input type="checkbox" id="importAutoIndex" checked /> Auto-fill empty index column (A)</label>
+        </div>
+
+        <div id="importMapSection" hidden>
+          <div class="section-head">
+            <h4>Column mapping <span class="muted" id="importMapCount"></span></h4>
+            <button type="button" class="btn btn-sm btn-ghost" id="importAutoMapBtn">Auto-map by header names</button>
+          </div>
+          <div class="table-wrap map-wrap">
+            <table class="data-table simple" id="importMapTable">
+              <thead><tr><th>File column</th><th>Sample value</th><th>→ Sheet column</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="importPreviewSection" hidden>
+          <div class="section-head"><h4>Preview <span class="muted" id="importPreviewCount"></span></h4></div>
+          <div class="table-wrap preview-wrap" id="importPreviewWrap"></div>
+        </div>
+
+        <div id="importProgressWrap" hidden>
+          <div class="progress"><div class="progress-bar" id="importProgressBar"></div></div>
+          <p class="muted" id="importProgressText"></p>
+        </div>
+        <div id="importMsg" class="msg"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="importCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="importGoBtn" disabled>Import Rows</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= EXPORT MODAL ================= -->
+  <div class="modal-backdrop" id="exportModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+      <div class="modal-head">
+        <h3 id="exportTitle">Export Data</h3>
+        <button class="icon-btn" id="exportClose" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-block">
+          <h4>What to export</h4>
+          <label class="radio"><input type="radio" name="exportScope" value="all" checked /> <span>All rows <b id="exportAllCount">—</b></span></label>
+          <label class="radio"><input type="radio" name="exportScope" value="filtered" /> <span>Current filtered result <b id="exportFilteredCount">—</b></span></label>
+        </div>
+        <div class="form-block">
+          <h4>Format</h4>
+          <label class="radio"><input type="radio" name="exportFormat" value="csv" checked /> <span><b>CSV</b> — opens in Excel, Google Sheets, etc.</span></label>
+          <label class="radio"><input type="radio" name="exportFormat" value="xlsx" /> <span><b>Excel (.xlsx)</b> — up to 30,000 rows per export</span></label>
+          <label class="radio"><input type="radio" name="exportFormat" value="json" /> <span><b>JSON backup</b> — re-importable into this app</span></label>
+        </div>
+        <p class="hint">Export me current local changes shamil hote hain. CSV/JSON bari files ke liye stream ki tarah download hote hain.</p>
+        <div id="exportProgressWrap" hidden>
+          <div class="progress"><div class="progress-bar" id="exportProgressBar"></div></div>
+          <p class="muted" id="exportProgressText"></p>
+        </div>
+        <div id="exportMsg" class="msg"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="exportCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="exportGoBtn">Download</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= COLUMNS MODAL ================= -->
+  <div class="modal-backdrop" id="columnsModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="columnsTitle">
+      <div class="modal-head">
+        <h3 id="columnsTitle">Visible Columns</h3>
+        <button class="icon-btn" id="columnsClose" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="col-tools">
+          <input type="search" id="columnSearch" class="input input-sm" placeholder="Find column…" />
+          <button class="btn btn-sm" id="colAllBtn">All</button>
+          <button class="btn btn-sm" id="colNoneBtn">None</button>
+          <button class="btn btn-sm" id="colCoreBtn" title="Show key shipment columns only">Core</button>
+        </div>
+        <div class="col-list" id="columnsList"></div>
+      </div>
+      <div class="modal-foot">
+        <span class="muted col-foot-note" id="columnsSelectedNote">—</span>
+        <button type="button" class="btn btn-ghost" id="columnsCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="columnsApply">Apply</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" hidden></div>
 
-  <script src="data/summary.js"></script>
-  <script src="data/records.js"></script>
-  <script src="js/app.js"></script>
+  <script src="vendor/xlsx.full.min.js"></script>
+  <script src="js/engine.js?v=2"></script>
+  <script src="js/app.js?v=2"></script>
 </body>
 </html>

@@ -1,0 +1,647 @@
+{
+ "sourceFile": "master hub pn 10-oct-26.xlsx",
+ "sheet": "all",
+ "generatedAt": "2026-12-26 23:32",
+ "nrows": 255618,
+ "columns": [
+  {
+   "index": 0,
+   "x": "A",
+   "header": "0",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 255618
+  },
+  {
+   "index": 1,
+   "x": "B",
+   "header": "cn",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 255618
+  },
+  {
+   "index": 2,
+   "x": "C",
+   "header": "cn,",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 255618
+  },
+  {
+   "index": 3,
+   "x": "D",
+   "header": "new cn",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 255614
+  },
+  {
+   "index": 4,
+   "x": "E",
+   "header": "new cn",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 255614
+  },
+  {
+   "index": 5,
+   "x": "F",
+   "header": "Origin",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 274
+  },
+  {
+   "index": 6,
+   "x": "G",
+   "header": "Destination",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255614,
+   "unique": 621
+  },
+  {
+   "index": 7,
+   "x": "H",
+   "header": "Consignee",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 125891
+  },
+  {
+   "index": 8,
+   "x": "I",
+   "header": "Consignee Address",
+   "numeric": false,
+   "date": false,
+   "nonnull": 114805,
+   "unique": 111054
+  },
+  {
+   "index": 9,
+   "x": "J",
+   "header": "Booking Date",
+   "numeric": false,
+   "date": true,
+   "nonnull": 254751,
+   "unique": 738
+  },
+  {
+   "index": 10,
+   "x": "K",
+   "header": "Amount",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 15083
+  },
+  {
+   "index": 11,
+   "x": "L",
+   "header": "Deposit Received",
+   "numeric": false,
+   "date": false,
+   "nonnull": 7606,
+   "unique": 1506
+  },
+  {
+   "index": 12,
+   "x": "M",
+   "header": "shipper A/C",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 10934
+  },
+  {
+   "index": 13,
+   "x": "N",
+   "header": "SHIPPER",
+   "numeric": false,
+   "date": false,
+   "nonnull": 118849,
+   "unique": 13487
+  },
+  {
+   "index": 14,
+   "x": "O",
+   "header": "BRAND",
+   "numeric": false,
+   "date": false,
+   "nonnull": 75083,
+   "unique": 41
+  },
+  {
+   "index": 15,
+   "x": "P",
+   "header": "status",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255617,
+   "unique": 18
+  },
+  {
+   "index": 16,
+   "x": "Q",
+   "header": "Pick Date",
+   "numeric": false,
+   "date": true,
+   "nonnull": 255618,
+   "unique": 720
+  },
+  {
+   "index": 17,
+   "x": "R",
+   "header": "Pick Month",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 25
+  },
+  {
+   "index": 18,
+   "x": "S",
+   "header": "Year",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 19,
+   "x": "T",
+   "header": "ageing",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 720
+  },
+  {
+   "index": 20,
+   "x": "U",
+   "header": "ageing 2",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 11
+  },
+  {
+   "index": 21,
+   "x": "V",
+   "header": "Last Activity",
+   "numeric": false,
+   "date": true,
+   "nonnull": 132957,
+   "unique": 726
+  },
+  {
+   "index": 22,
+   "x": "W",
+   "header": "C. CITY",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 403
+  },
+  {
+   "index": 23,
+   "x": "X",
+   "header": "TYPE",
+   "numeric": false,
+   "date": false,
+   "nonnull": 249519,
+   "unique": 2
+  },
+  {
+   "index": 24,
+   "x": "Y",
+   "header": "CourierCode",
+   "numeric": false,
+   "date": false,
+   "nonnull": 114378,
+   "unique": 3065
+  },
+  {
+   "index": 25,
+   "x": "Z",
+   "header": "Courier",
+   "numeric": false,
+   "date": false,
+   "nonnull": 114378,
+   "unique": 3096
+  },
+  {
+   "index": 26,
+   "x": "AA",
+   "header": "BagNo",
+   "numeric": false,
+   "date": false,
+   "nonnull": 13769,
+   "unique": 6756
+  },
+  {
+   "index": 27,
+   "x": "AB",
+   "header": "REGIN",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 28,
+   "x": "AC",
+   "header": "type 2",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 4
+  },
+  {
+   "index": 29,
+   "x": "AD",
+   "header": "Top shipments ",
+   "numeric": true,
+   "date": false,
+   "nonnull": 80763,
+   "unique": 40
+  },
+  {
+   "index": 30,
+   "x": "AE",
+   "header": "arrival ageing",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 31,
+   "x": "AF",
+   "header": "arrival datde",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 32,
+   "x": "AG",
+   "header": "ar days",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 33,
+   "x": "AH",
+   "header": "jc status",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 34,
+   "x": "AI",
+   "header": "l.a rang",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 14
+  },
+  {
+   "index": 35,
+   "x": "AJ",
+   "header": "last activity age",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 717
+  },
+  {
+   "index": 36,
+   "x": "AK",
+   "header": "shipment SLA",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 37,
+   "x": "AL",
+   "header": "Critical Clients",
+   "numeric": false,
+   "date": false,
+   "nonnull": 77682,
+   "unique": 1
+  },
+  {
+   "index": 38,
+   "x": "AM",
+   "header": "sla",
+   "numeric": false,
+   "date": false,
+   "nonnull": 0,
+   "unique": 0
+  },
+  {
+   "index": 39,
+   "x": "AN",
+   "header": "shipment type",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 4
+  },
+  {
+   "index": 40,
+   "x": "AO",
+   "header": "AMOUNT",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 41,
+   "x": "AP",
+   "header": "NUM OF ATTEMPT",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 1
+  },
+  {
+   "index": 42,
+   "x": "AQ",
+   "header": "clarence",
+   "numeric": false,
+   "date": false,
+   "nonnull": 130309,
+   "unique": 77
+  },
+  {
+   "index": 43,
+   "x": "AR",
+   "header": "Remark a",
+   "numeric": false,
+   "date": false,
+   "nonnull": 6032,
+   "unique": 1895
+  },
+  {
+   "index": 44,
+   "x": "AS",
+   "header": "clarence end",
+   "numeric": false,
+   "date": false,
+   "nonnull": 109,
+   "unique": 46
+  },
+  {
+   "index": 45,
+   "x": "AT",
+   "header": "remarks ",
+   "numeric": false,
+   "date": false,
+   "nonnull": 7553,
+   "unique": 7010
+  },
+  {
+   "index": 46,
+   "x": "AU",
+   "header": "status check date",
+   "numeric": false,
+   "date": true,
+   "nonnull": 16,
+   "unique": 1
+  },
+  {
+   "index": 47,
+   "x": "AV",
+   "header": "RD remarks",
+   "numeric": false,
+   "date": false,
+   "nonnull": 0,
+   "unique": 0
+  },
+  {
+   "index": 48,
+   "x": "AW",
+   "header": "MEATING REMARKS",
+   "numeric": false,
+   "date": false,
+   "nonnull": 0,
+   "unique": 0
+  },
+  {
+   "index": 49,
+   "x": "AX",
+   "header": "bag arrival date",
+   "numeric": false,
+   "date": false,
+   "nonnull": 0,
+   "unique": 0
+  },
+  {
+   "index": 50,
+   "x": "AY",
+   "header": "email date",
+   "numeric": false,
+   "date": false,
+   "nonnull": 0,
+   "unique": 0
+  },
+  {
+   "index": 51,
+   "x": "AZ",
+   "header": "MEATING REMARKS 2",
+   "numeric": false,
+   "date": false,
+   "nonnull": 0,
+   "unique": 0
+  },
+  {
+   "index": 52,
+   "x": "BA",
+   "header": "zain file",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 53,
+   "x": "BB",
+   "header": "main station",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 37
+  },
+  {
+   "index": 54,
+   "x": "BC",
+   "header": "321",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 132832
+  },
+  {
+   "index": 55,
+   "x": "BD",
+   "header": "123",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 132832
+  },
+  {
+   "index": 56,
+   "x": "BE",
+   "header": "789",
+   "numeric": false,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 2
+  },
+  {
+   "index": 57,
+   "x": "BF",
+   "header": "short  cn",
+   "numeric": true,
+   "date": false,
+   "nonnull": 255618,
+   "unique": 255614
+  },
+  {
+   "index": 58,
+   "x": "BG",
+   "header": "add",
+   "numeric": false,
+   "date": true,
+   "nonnull": 255489,
+   "unique": 309
+  },
+  {
+   "index": 59,
+   "x": "BH",
+   "header": "123",
+   "numeric": false,
+   "date": false,
+   "nonnull": 7550,
+   "unique": 33
+  },
+  {
+   "index": 60,
+   "x": "BO",
+   "header": "CN",
+   "numeric": false,
+   "date": false,
+   "nonnull": 132835,
+   "unique": 132835
+  },
+  {
+   "index": 61,
+   "x": "BP",
+   "header": "DispatchDate",
+   "numeric": true,
+   "date": false,
+   "nonnull": 132835,
+   "unique": 132831
+  },
+  {
+   "index": 62,
+   "x": "BQ",
+   "header": "ArrivalDate",
+   "numeric": false,
+   "date": false,
+   "nonnull": 132835,
+   "unique": 1427
+  },
+  {
+   "index": 63,
+   "x": "BR",
+   "header": "CourierDate",
+   "numeric": false,
+   "date": true,
+   "nonnull": 132835,
+   "unique": 689
+  },
+  {
+   "index": 64,
+   "x": "BS",
+   "header": "DeliveryDate",
+   "numeric": false,
+   "date": false,
+   "nonnull": 132368,
+   "unique": 18072
+  },
+  {
+   "index": 65,
+   "x": "BT",
+   "header": "Status",
+   "numeric": false,
+   "date": false,
+   "nonnull": 132835,
+   "unique": 16
+  },
+  {
+   "index": 66,
+   "x": "BU",
+   "header": "CourierCode",
+   "numeric": false,
+   "date": false,
+   "nonnull": 114372,
+   "unique": 3063
+  },
+  {
+   "index": 67,
+   "x": "BV",
+   "header": "Courier",
+   "numeric": false,
+   "date": false,
+   "nonnull": 114372,
+   "unique": 3094
+  },
+  {
+   "index": 68,
+   "x": "BW",
+   "header": "BagNo",
+   "numeric": false,
+   "date": false,
+   "nonnull": 13769,
+   "unique": 6756
+  },
+  {
+   "index": 69,
+   "x": "BX",
+   "header": "Origin",
+   "numeric": false,
+   "date": false,
+   "nonnull": 132835,
+   "unique": 172
+  },
+  {
+   "index": 70,
+   "x": "BY",
+   "header": "Destination",
+   "numeric": false,
+   "date": false,
+   "nonnull": 132835,
+   "unique": 306
+  }
+ ]
+}
