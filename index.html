@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=10" />
+  <link rel="stylesheet" href="css/style.css?v=11" />
 </head>
 <body>
   <header class="topbar">
@@ -362,6 +362,7 @@
               <li><strong>Excel (.xlsx)</strong> — filtered / chhote data ke liye best (bara data CSV me export karein).</li>
               <li><strong>JSON</strong> — backup / dobara import karne ke liye.</li>
               <li>Export me aap ke local changes (add / edit / delete) shamil hote hain.</li>
+              <li>Bari CSV/JSON files <strong>Save As</strong> dialog se seedha disk par likhi jati hain (streaming) — 100+ MB files bhi save hoti hain. Purane browsers me normal download fallback chalta hai.</li>
             </ul>
           </article>
 
@@ -402,7 +403,7 @@
             <li><strong>Click any column header</strong> to sort (ascending / descending). Horizontal scroll karein — pehle columns screen par fix rehte hain.</li>
             <li><strong>Add Row</strong> / <strong>Edit</strong> / <strong>Delete</strong> local changes hain; <strong>Bulk Add from File</strong> se CSV / Excel / JSON ke records ek sath add hote hain.</li>
             <li><strong>Import &amp; Update</strong> file ke CN ko existing rows se match kar ke update karta hai aur naye CN add karta hai.</li>
-            <li><strong>Export</strong> - CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup.</li>
+            <li><strong>Export</strong> - CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup. Bari files native <strong>Save As</strong> dialog ke zariye stream ho kar disk par save hoti hain; picker support na hone par normal download fallback chalta hai.</li>
             <li><strong>Live Excel formulas</strong> — <code>C, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, BB, BC, BD, BE, BF</code> har row par live calculate hote hain; <code>AT, BH, BP, BQ</code> sheet ki formula rows par live hain. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. <span id="helpFormulaStatus" class="muted">loading…</span></li>
             <li><strong>NOW() live hai</strong> — ageing, SLA, status dates har baar page load / recalc par current local date (<code>NOW()</code>) se calculate hote hain, is liye excel ke purane cached values se ageing har roz barhti hai.</li>
             <li><strong>Local rows (add / import)</strong> — 26 auto formula columns khud calculate hoti hain; <code>A</code> index auto-number hota hai; <code>AT</code> / <code>BH</code> local rows me aap edit kar sakte hain. Base rows par formula cells edit nahi hoti.</li>
@@ -600,7 +601,7 @@
           <label class="radio"><input type="radio" name="exportFormat" value="xlsx" /> <span><b>Excel (.xlsx)</b> — up to 30,000 rows per export</span></label>
           <label class="radio"><input type="radio" name="exportFormat" value="json" /> <span><b>JSON backup</b> — re-importable into this app</span></label>
         </div>
-        <p class="hint">Export me current local changes shamil hote hain. CSV/JSON bari files ke liye stream ki tarah download hote hain.</p>
+        <p class="hint">Export me current local changes shamil hote hain. Bari files (CSV/JSON) native <strong>Save As</strong> dialog ke zariye seedha disk par stream hoti hain; agar browser Save dialog support na kare to normal download fallback use hota hai.</p>
         <div id="exportProgressWrap" hidden>
           <div class="progress"><div class="progress-bar" id="exportProgressBar"></div></div>
           <p class="muted" id="exportProgressText"></p>
@@ -675,11 +676,11 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=10"></script>
-  <script src="js/formulas.js?v=10"></script>
-  <script src="data/last_activity.js?v=10"></script>
-  <script src="js/last_activity.js?v=10"></script>
-  <script src="js/app.js?v=10"></script>
-  <script src="js/dashboard.js?v=10"></script>
+  <script src="js/engine.js?v=11"></script>
+  <script src="js/formulas.js?v=11"></script>
+  <script src="data/last_activity.js?v=11"></script>
+  <script src="js/last_activity.js?v=11"></script>
+  <script src="js/app.js?v=11"></script>
+  <script src="js/dashboard.js?v=11"></script>
 </body>
 </html>

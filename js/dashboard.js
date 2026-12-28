@@ -1204,31 +1204,107 @@
     drill = null;
   }
 
-  function downloadPivotDrillCsv() {
+  let drillToastTimer = null;
+  function notify(msg) {
+    const el = $("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(drillToastTimer);
+    drillToastTimer = setTimeout(() => { el.hidden = true; }, 3400);
+  }
+
+  function byteSizeOf(part) {
+    if (typeof part === "string") return new Blob([part]).size;
+    if (part && typeof part.size === "number") return part.size;
+    if (part && typeof part.byteLength === "number") return part.byteLength;
+    return 0;
+  }
+
+  async function downloadPivotDrillCsv() {
     if (!drill || !drill.refs.length) return;
     const engine = window.hubpnEngine;
     if (!engine) return;
+    const refs = drill.refs;
+    const total = refs.length;
     const map = colMap(engine);
     const cols = PIVOT_DRILL_COLS.map((c) => ({ label: c.label, c: map[c.x] }));
     const csvCell = (v) => {
       const s = v == null ? "" : String(v);
       return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
-    const lines = [cols.map((c) => csvCell(c.label)).join(",")];
-    for (let k = 0; k < drill.refs.length; k++) {
-      const ref = drill.refs[k];
-      lines.push(cols.map((c) => csvCell(c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "")).join(","));
-    }
     const slug = drill.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "rows";
-    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `inprocess-${slug}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    const filename = `inprocess-${slug}.csv`;
+    const headerLine = "\uFEFF" + cols.map((c) => csvCell(c.label)).join(",") + "\r\n";
+    const rowLine = (ref) => cols.map((c) => csvCell(c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "")).join(",") + "\r\n";
+
+    // Native Save As picker must be triggered before the first await (user activation).
+    let handle = null;
+    if (typeof window.showSaveFilePicker === "function" && window.isSecureContext !== false) {
+      try {
+        handle = await window.showSaveFilePicker({
+          suggestedName: filename,
+          types: [{ description: "CSV file", accept: { "text/csv": [".csv"] } }],
+        });
+      } catch (err) {
+        if (err && (err.name === "AbortError" || err.code === 20)) return;
+        console.warn("Save picker unavailable — falling back to browser download:", err);
+        handle = null;
+      }
+    }
+
+    const csvBtn = $("pivotDrillCsv");
+    const prevLabel = csvBtn ? csvBtn.textContent : "";
+    let writer = null;
+    try {
+      if (handle) {
+        try {
+          writer = await handle.createWritable();
+        } catch (err) {
+          console.warn("Save file open failed — falling back to browser download:", err);
+          writer = null;
+        }
+      }
+      if (writer) {
+        if (csvBtn) { csvBtn.disabled = true; csvBtn.textContent = "Saving…"; }
+        await writer.write(headerLine);
+        const BATCH = 1000;
+        let buf = "";
+        for (let k = 0; k < total; k++) {
+          buf += rowLine(refs[k]);
+          if ((k + 1) % BATCH === 0 || k === total - 1) {
+            await writer.write(buf);
+            buf = "";
+            if (csvBtn) csvBtn.textContent = `Saving… ${fmtInt(k + 1)}/${fmtInt(total)}`;
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+        await writer.close();
+        const outName = (handle && handle.name) || filename;
+        notify(`CSV save ho gayi: ${outName} (${fmtInt(total)} rows)`);
+        return;
+      }
+      const lines = [cols.map((c) => csvCell(c.label)).join(",")];
+      for (let k = 0; k < total; k++) {
+        const ref = refs[k];
+        lines.push(cols.map((c) => csvCell(c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "")).join(","));
+      }
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (err) {
+      if (writer) { try { await writer.abort(); } catch (e) { /* ignore */ } }
+      console.error(err);
+      notify("CSV save fail ho gaya: " + (err && err.message ? err.message : String(err)));
+    } finally {
+      if (csvBtn) { csvBtn.disabled = false; csvBtn.textContent = prevLabel; }
+    }
   }
 
   function drillPage(delta) {

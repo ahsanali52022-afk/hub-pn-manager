@@ -28,9 +28,10 @@ GitHub Pages par host hone wali pure-client-side web app jo `master hub pn 10-oc
   - Import se pehle **preview** aur progress bar.
 - **Import & Update** — file ke records ko selectable match column (default **CN**, trailing comma/case ignore) se existing rows se match kar ke update karta hai, naye CN add karta hai. Options: "Only update existing rows", "Empty cells do not overwrite existing values", "Auto-fill empty index column (A)".
 - **Export** — All rows ya current filtered result:
-  - **CSV** (UTF-8 BOM, Excel-ready; full data ~113 MB, chunked download)
+  - **CSV** (UTF-8 BOM, Excel-ready; full data ~113 MB, batched streaming)
   - **JSON backup** (re-importable via Import & Update)
   - **Excel (.xlsx)** (max 30,000 rows per export; bare data ke liye CSV use karein)
+  - Modern browsers me export pehle native **Save As** dialog (`showSaveFilePicker`) kholta hai aur CSV/JSON batches seedha disk par stream hoti hain (bari files ke liye memory-friendly aur reliable). Save dialog cancel karne par kuch save nahi hota; picker support na hone par normal Blob download fallback chalta hai. Drill-down modal ka CSV download bhi isi streaming path ko use karta hai.
 - **Reset local changes** — sab local add/edit/delete hata kar original `all` sheet data wapis aur formulas dobara live recalc.
 - **Full Data Dashboard tab** — poori `all` sheet ka live dashboard (pure client-side SVG/CSS, koi external CDN nahi):
   - KPI cards: Total / Filtered Shipments, Unique CNs (+ tracking CNs), Total Amount, Deposit Received & Outstanding, Avg Amount / Row + max single, Tracked Shipments + DeliveryDate.

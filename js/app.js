@@ -1272,18 +1272,94 @@
     setTimeout(() => { try { a.remove(); URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 2000);
   }
 
+  const EXPORT_MIME = {
+    csv: "text/csv;charset=utf-8",
+    json: "application/json;charset=utf-8",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  };
+  const EXPORT_PICKER_TYPES = {
+    csv: [{ description: "CSV file", accept: { "text/csv": [".csv"] } }],
+    json: [{ description: "JSON file", accept: { "application/json": [".json"] } }],
+    xlsx: [{
+      description: "Excel workbook",
+      accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] },
+    }],
+  };
+
+  function canUseFilePicker() {
+    return typeof window.showSaveFilePicker === "function" && window.isSecureContext !== false;
+  }
+
+  /* Native Save As dialog + direct-to-disk streaming. Big blobs (100+ MB) sometimes
+   * fail in embedded browsers / download managers, so prefer showSaveFilePicker when
+   * available and fall back to the classic Blob download otherwise.
+   * NOTE: call this before any await so the click's user activation is still valid. */
+  async function pickExportTarget(format, filename) {
+    if (!canUseFilePicker()) return { mode: "blob" };
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: EXPORT_PICKER_TYPES[format] || EXPORT_PICKER_TYPES.csv,
+      });
+      return { mode: "file", handle, filename: (handle && handle.name) || filename };
+    } catch (err) {
+      if (err && (err.name === "AbortError" || err.code === 20)) return { mode: "cancel" };
+      console.warn("Save picker unavailable — falling back to browser download:", err);
+      return { mode: "blob" };
+    }
+  }
+
+  function partBytes(part) {
+    if (typeof part === "string") return new Blob([part]).size;
+    if (part && typeof part.size === "number") return part.size;
+    if (part && typeof part.byteLength === "number") return part.byteLength;
+    return 0;
+  }
+
+  async function openExportSink(target, mime) {
+    if (target && target.mode === "file" && target.handle) {
+      try {
+        const writer = await target.handle.createWritable();
+        let bytes = 0;
+        let closed = false;
+        const sink = {
+          isFile: true,
+          async write(part) { await writer.write(part); bytes += partBytes(part); },
+          async finish() { await writer.close(); closed = true; return { bytes }; },
+          async abort() {
+            if (closed) return;
+            closed = true;
+            try { await writer.abort(); } catch (e) { /* ignore */ }
+          },
+        };
+        return { sink, mode: "file", filename: target.filename || "" };
+      } catch (err) {
+        console.warn("Save file open failed — falling back to browser download:", err);
+      }
+    }
+    const chunks = [];
+    let bytes = 0;
+    const sink = {
+      isFile: false,
+      async write(part) { chunks.push(part); bytes += partBytes(part); },
+      async finish() { return { blob: new Blob(chunks, { type: mime }), bytes }; },
+      async abort() {},
+    };
+    return { sink, mode: "blob", filename: "" };
+  }
+
   function csvCell(v) {
     const s = v == null ? "" : String(v);
     if (/[",\r\n]/.test(s) || /^[ \t]|[ \t]$/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
     return s;
   }
 
-  async function exportCsv(refs, filename) {
+  async function exportCsv(refs, sink) {
     const nCols = engine.nCols();
     const total = refs.length;
     let header = "";
     for (let c = 0; c < nCols; c++) header += (c ? "," : "") + csvCell(engine.cols[c].header);
-    const chunks = ["\uFEFF" + header + "\r\n"];
+    await sink.write("\uFEFF" + header + "\r\n");
     const vals = new Array(nCols);
     const BATCH = 1500;
     let buf = "";
@@ -1293,25 +1369,23 @@
       for (let c = 0; c < nCols; c++) line += (c ? "," : "") + csvCell(vals[c]);
       buf += line + "\r\n";
       if ((i + 1) % BATCH === 0 || i === total - 1) {
-        chunks.push(buf);
+        await sink.write(buf);
         buf = "";
         setExportProgress((i + 1) / total, `Writing CSV… ${fmtInt(i + 1)} / ${fmtInt(total)} rows`);
         await tick();
       }
     }
-    const blob = new Blob(chunks, { type: "text/csv;charset=utf-8" });
-    downloadBlob(blob, filename);
-    return { rows: total, bytes: blob.size };
+    return { rows: total };
   }
 
-  async function exportJson(refs, filename) {
+  async function exportJson(refs, sink) {
     const nCols = engine.nCols();
     const total = refs.length;
     const head = "{\n \"app\": \"hub-pn-manager\",\n \"version\": 1,\n \"sheet\": " + JSON.stringify(engine.meta ? engine.meta.sheet : "all") +
       ",\n \"exportedAt\": " + JSON.stringify(new Date().toISOString()) +
       ",\n \"headers\": " + JSON.stringify(engine.cols.map((c) => c.header)) +
       ",\n \"rows\": [\n";
-    const chunks = [head];
+    await sink.write(head);
     const vals = new Array(nCols);
     const BATCH = 500;
     let buf = "";
@@ -1319,19 +1393,17 @@
       readRowValues(refs[i], vals);
       buf += (i ? ",\n" : "") + JSON.stringify(vals);
       if ((i + 1) % BATCH === 0 || i === total - 1) {
-        chunks.push(buf);
+        await sink.write(buf);
         buf = "";
         setExportProgress((i + 1) / total, `Writing JSON… ${fmtInt(i + 1)} / ${fmtInt(total)} rows`);
         await tick();
       }
     }
-    chunks.push("\n]\n}\n");
-    const blob = new Blob(chunks, { type: "application/json;charset=utf-8" });
-    downloadBlob(blob, filename);
-    return { rows: total, bytes: blob.size };
+    await sink.write("\n]\n}\n");
+    return { rows: total };
   }
 
-  async function exportXlsx(refs, filename) {
+  async function exportXlsx(refs, sink) {
     if (typeof XLSX === "undefined") throw new Error("Excel library load nahi hui (vendor/xlsx.full.min.js).");
     const nCols = engine.nCols();
     const truncated = Math.max(0, refs.length - XLSX_ROW_LIMIT);
@@ -1359,10 +1431,16 @@
     await tick();
     const out = XLSX.write(wb, { bookType: "xlsx", type: "array", compression: true });
     await tick();
-    const blob = new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-    setExportProgress(0.98, "Starting download…");
-    downloadBlob(blob, filename);
-    return { rows: total, bytes: blob.size, truncated };
+    setExportProgress(0.94, "Writing file…");
+    await sink.write(out);
+    return { rows: total, truncated };
+  }
+
+  function resetExportUi() {
+    exp.busy = false;
+    $("exportGoBtn").disabled = false;
+    $("exportCancel").disabled = false;
+    $("exportClose").disabled = false;
   }
 
   async function runExport(scope, format) {
@@ -1377,42 +1455,76 @@
     $("exportCancel").disabled = true;
     $("exportClose").disabled = true;
     $("exportProgressWrap").hidden = false;
-    setExportProgress(0, "Export shuru ho raha hai…");
+    setExportProgress(0, "Save location choose karein…");
     showExportMsg("", "");
-    await tick();
     const stamp = dateStamp();
     const suffix = scope === "filtered" ? "-filtered" : "";
+    const ext = format === "json" ? "json" : format === "xlsx" ? "xlsx" : "csv";
+    const filename = `hub-pn-all-${stamp}${suffix}.${ext}`;
+    // Picker must be triggered before any await in this click's call stack.
+    const target = await pickExportTarget(ext, filename);
+    if (target.mode === "cancel") {
+      resetExportUi();
+      setExportProgress(0, "Cancelled");
+      showExportMsg("Save dialog cancel ho gaya — koi file save nahi hui.", "warn");
+      return;
+    }
+    let sink = null;
     try {
-      if (format === "json") {
-        let r = await exportJson(refs, `hub-pn-all-${stamp}${suffix}.json`);
-        setExportProgress(1, "Complete ✓");
-        showExportMsg(`JSON backup download ho gaya — ${fmtInt(r.rows)} rows, ${fmtBytes(r.bytes)}. Isay "Import & Update" se dobara import kar sakte hain.`, "ok");
-        toast("JSON export complete ✓");
-      } else if (format === "xlsx") {
-        const r = await exportXlsx(refs, `hub-pn-all-${stamp}${suffix}.xlsx`);
-        setExportProgress(1, "Complete ✓");
-        if (r.truncated > 0) {
-          const msg = `Excel me max 30,000 rows ki limit hai — pehli ${fmtInt(r.rows)} rows export hui, ${fmtInt(r.truncated)} rows chhoot gayi. Baqi data ke liye CSV export karein.`;
-          showExportMsg(msg, "warn");
-          toast("Excel export complete (first 30,000 rows) — baqi ke liye CSV use karein");
+      const opened = await openExportSink(target, EXPORT_MIME[ext] || EXPORT_MIME.csv);
+      sink = opened.sink;
+      const mode = opened.mode;
+      const outName = opened.filename || filename;
+      setExportProgress(0.01, mode === "file" ? `Saving: ${outName}…` : "Export shuru ho raha hai…");
+      await tick();
+      let r;
+      if (ext === "json") r = await exportJson(refs, sink);
+      else if (ext === "xlsx") r = await exportXlsx(refs, sink);
+      else r = await exportCsv(refs, sink);
+      const saved = await sink.finish();
+      setExportProgress(1, "Complete ✓");
+      if (mode === "file") {
+        if (ext === "json") {
+          showExportMsg(`JSON backup save ho gaya: ${outName} (${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}). Isay "Import & Update" se dobara import kar sakte hain.`, "ok");
+          toast("JSON export complete ✓");
+        } else if (ext === "xlsx") {
+          if (r.truncated > 0) {
+            const msg = `Excel me max 30,000 rows ki limit hai — pehli ${fmtInt(r.rows)} rows ${outName} me save hui, ${fmtInt(r.truncated)} rows chhoot gayi. Baqi data ke liye CSV export karein.`;
+            showExportMsg(msg, "warn");
+            toast("Excel export complete (first 30,000 rows) — baqi ke liye CSV use karein");
+          } else {
+            showExportMsg(`Excel file save ho gayi: ${outName} (${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}).`, "ok");
+            toast("Excel export complete ✓");
+          }
         } else {
-          showExportMsg(`Excel file download ho gayi — ${fmtInt(r.rows)} rows, ${fmtBytes(r.bytes)}.`, "ok");
-          toast("Excel export complete ✓");
+          showExportMsg(`CSV file save ho gayi: ${outName} (${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}).`, "ok");
+          toast("CSV export complete ✓");
         }
       } else {
-        const r = await exportCsv(refs, `hub-pn-all-${stamp}${suffix}.csv`);
-        setExportProgress(1, "Complete ✓");
-        showExportMsg(`CSV download ho gayi — ${fmtInt(r.rows)} rows, ${fmtBytes(r.bytes)}.`, "ok");
-        toast("CSV export complete ✓");
+        downloadBlob(saved.blob, filename);
+        if (ext === "json") {
+          showExportMsg(`JSON backup download ho gaya — ${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}. Isay "Import & Update" se dobara import kar sakte hain.`, "ok");
+          toast("JSON export complete ✓");
+        } else if (ext === "xlsx") {
+          if (r.truncated > 0) {
+            const msg = `Excel me max 30,000 rows ki limit hai — pehli ${fmtInt(r.rows)} rows export hui, ${fmtInt(r.truncated)} rows chhoot gayi. Baqi data ke liye CSV export karein.`;
+            showExportMsg(msg, "warn");
+            toast("Excel export complete (first 30,000 rows) — baqi ke liye CSV use karein");
+          } else {
+            showExportMsg(`Excel file download ho gayi — ${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}.`, "ok");
+            toast("Excel export complete ✓");
+          }
+        } else {
+          showExportMsg(`CSV download ho gayi — ${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}.`, "ok");
+          toast("CSV export complete ✓");
+        }
       }
     } catch (err) {
+      if (sink) await sink.abort();
       console.error(err);
-      showExportMsg("Export fail ho gaya: " + err.message, "err");
+      showExportMsg("Export fail ho gaya: " + (err && err.message ? err.message : String(err)), "err");
     } finally {
-      exp.busy = false;
-      $("exportGoBtn").disabled = false;
-      $("exportCancel").disabled = false;
-      $("exportClose").disabled = false;
+      resetExportUi();
     }
   }
 
