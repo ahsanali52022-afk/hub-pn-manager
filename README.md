@@ -2,8 +2,6 @@
 
 GitHub Pages par host hone wali pure-client-side web app jo `master hub pn 10-oct-26.xlsx` workbook ki **`all`** sheet ka table bilkul usi shakal me dikhati hai (same 71 columns, same headers, same rows) — search, filter, edit, delete, bulk add from file (CSV / Excel / JSON), import & update aur export (CSV / JSON / Excel) ke sath.
 
-> Live dashboard / summary charts nahi hain — sirf sheet ka pura table aur uske tools.
-
 ## Features
 
 - **Poora `all` sheet table** — 255,618 rows × 71 columns, sheet order me:
@@ -34,6 +32,11 @@ GitHub Pages par host hone wali pure-client-side web app jo `master hub pn 10-oc
   - **JSON backup** (re-importable via Import & Update)
   - **Excel (.xlsx)** (max 30,000 rows per export; bare data ke liye CSV use karein)
 - **Reset local changes** — sab local add/edit/delete hata kar original `all` sheet data wapis aur formulas dobara live recalc.
+- **Full Data Dashboard tab** — poori `all` sheet ka live dashboard (pure client-side SVG/CSS, koi external CDN nahi):
+  - KPI cards: Total / Filtered Shipments, Unique CNs (+ tracking CNs), Total Amount, Deposit Received & Outstanding, Avg Amount / Row + max single, Tracked Shipments + DeliveryDate.
+  - Status donut (top 9 + Other) with click/hover tooltips, monthly trend chart (Shipments / Amount toggle), top origins, top destinations, ageing buckets (live `NOW()`), top brands, top couriers, full status details table (shipments, share, amount, avg) with totals, aur Data Overview & Completeness (date ranges, year split, fill rates).
+  - **Full filters**: search all columns + Status, Origin, Destination, Pick Month, Year, TYPE, Brand, Ageing bucket, Pick Date from/to, Amount min/max — har filter har KPI, chart aur table par apply hota hai; active filter chips removable hain aur "Clear filters" sab reset karta hai.
+  - Local add / edit / delete aur reset dashboard par bhi reflect hote hain (IndexedDB data se live calculate hota hai).
 - **Last Activity tab** — master workbook ki `last activity` sheet alag view me (source: `data/last_activity.js`).
 - **No backend** — static files (GitHub Pages); koi login ya server nahi. Data browser me hi process hota hai.
 
@@ -89,11 +92,12 @@ python scripts/build_sheets.py "E:\master hub pn 10-oct-26.xlsx"
 ## Project Structure
 
 ```
-index.html                   App shell (Table / Last Activity / Import-Export / Help tabs, modals)
-css/style.css                Styling (sticky table, modals, formula badges, responsive)
+index.html                   App shell (Table / Dashboard / Last Activity / Import-Export / Help tabs, modals)
+css/style.css                Styling (sticky table, dashboard cards/charts, modals, formula badges, responsive)
 js/engine.js                 Data engine: binary load, IndexedDB local store, filter/sort, bulk add/upsert, formula hooks
 js/formulas.js               Live Excel formula engine + lookup sheet loader (Sheet3, arival, ATEMPT, external caches)
 js/app.js                    UI wiring: table, search, filters, modals, import/export, mapping, formula read-only fields
+js/dashboard.js              Full Data Dashboard: aggregation, full filters, KPI cards, SVG charts, tables
 js/last_activity.js          Last Activity tab script
 vendor/xlsx.full.min.js      SheetJS CE 0.20.3 (Excel read/write, Apache-2.0)
 data/all.bin.gz              Processed "all" sheet dataset (~20.5 MB)

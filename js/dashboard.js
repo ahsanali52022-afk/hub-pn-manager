@@ -1,0 +1,1014 @@
+/* Hub PN Manager — Full Data Dashboard.
+ * Aggregates the whole "all" sheet (including local edits/adds/deletes, skipping
+ * deleted rows) with full dashboard filters, and renders KPI cards + pure
+ * SVG/CSS charts (no external CDN). Reads window.hubpnEngine from js/app.js. */
+(function () {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+
+  const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
+  }
+
+  const nf = new Intl.NumberFormat("en-US");
+  const fmtInt = (n) => nf.format(Math.round(Number(n) || 0));
+
+  function fmtMoneyCompact(v) {
+    v = Number(v) || 0;
+    const sign = v < 0 ? "-" : "";
+    const a = Math.abs(v);
+    if (a >= 1e9) return sign + "Rs " + (a / 1e9).toFixed(2) + "B";
+    if (a >= 1e6) return sign + "Rs " + (a / 1e6).toFixed(2) + "M";
+    if (a >= 1e3) return sign + "Rs " + (a / 1e3).toFixed(1) + "K";
+    return sign + "Rs " + nf.format(Math.round(a));
+  }
+  function fmtMoneyFull(v) {
+    return "Rs " + fmtInt(v);
+  }
+  function fmtAxisMoney(v) {
+    v = Number(v) || 0;
+    if (v >= 1e9) return "Rs " + (v / 1e9).toFixed(1) + "B";
+    if (v >= 1e6) return "Rs " + (v / 1e6).toFixed(0) + "M";
+    if (v >= 1e3) return "Rs " + (v / 1e3).toFixed(0) + "K";
+    return "Rs " + Math.round(v);
+  }
+  function fmtAxisCount(v) {
+    v = Number(v) || 0;
+    if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
+    if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + "K";
+    return String(Math.round(v));
+  }
+  function fmtCompactInt(n) {
+    n = Number(n) || 0;
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+    return fmtInt(n);
+  }
+  function fmtPct(part, total) {
+    if (!total) return "0.0%";
+    const p = (part / total) * 100;
+    if (p > 0 && p < 0.05) return "<0.1%";
+    return p.toFixed(1) + "%";
+  }
+  function fmtShipments(n) {
+    return fmtInt(n) + (Number(n) === 1 ? " shipment" : " shipments");
+  }
+  function niceMax(v) {
+    if (!(v > 0)) return 1;
+    const exp = Math.floor(Math.log10(v));
+    const base = Math.pow(10, exp);
+    const f = v / base;
+    const m = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+    return m * base;
+  }
+  function isIsoDate(s) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(s);
+  }
+
+  const STATUS_PALETTE = [
+    "#4f46e5", "#0ea5e9", "#14b8a6", "#22c55e", "#eab308",
+    "#f97316", "#ef4444", "#ec4899", "#8b5cf6",
+  ];
+  const OTHER_COLOR = "#94a3b8";
+
+  const AGE_DEFS = [
+    { label: "0–7 din", max: 7, color: "linear-gradient(90deg,#16a34a,#4ade80)" },
+    { label: "8–15 din", max: 15, color: "linear-gradient(90deg,#0d9488,#2dd4bf)" },
+    { label: "16–30 din", max: 30, color: "linear-gradient(90deg,#0284c7,#38bdf8)" },
+    { label: "31–60 din", max: 60, color: "linear-gradient(90deg,#d97706,#fbbf24)" },
+    { label: "61–180 din", max: 180, color: "linear-gradient(90deg,#ea580c,#fb923c)" },
+    { label: "181–365 din", max: 365, color: "linear-gradient(90deg,#e11d48,#fb7185)" },
+    { label: "365+ din", max: Infinity, color: "linear-gradient(90deg,#9f1239,#e11d48)" },
+  ];
+
+  const MONTH_IDX = {
+    jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+    jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+  };
+  const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function parseMonth(s) {
+    const m = /^([A-Za-z]{3})-(\d{4})$/.exec(String(s || "").trim());
+    if (!m) return null;
+    const mi = MONTH_IDX[m[1].toLowerCase()];
+    if (mi === undefined) return null;
+    return { y: Number(m[2]), mi, t: new Date(Number(m[2]), mi, 1).getTime() };
+  }
+
+  function ageBucketIndex(ageRaw) {
+    const age = Number(ageRaw);
+    if (ageRaw === "" || !Number.isFinite(age) || age < 0) return -1;
+    for (let k = 0; k < AGE_DEFS.length; k++) {
+      if (age <= AGE_DEFS[k].max) return k;
+    }
+    return AGE_DEFS.length - 1;
+  }
+
+  /* ============================================================
+   * Column lookup + filter state
+   * ============================================================ */
+  const FILTER_DEFAULTS = {
+    search: "",
+    status: "",
+    origin: "",
+    destination: "",
+    month: "",
+    year: "",
+    type: "",
+    brand: "",
+    ageing: "",
+    from: "",
+    to: "",
+    minAmt: "",
+    maxAmt: "",
+  };
+  let filters = Object.assign({}, FILTER_DEFAULTS);
+
+  function colMap(engine) {
+    const idxByX = {};
+    engine.cols.forEach((c, i) => { idxByX[c.x] = i; });
+    return idxByX;
+  }
+
+  function hasActiveDashFilters() {
+    for (const k in FILTER_DEFAULTS) {
+      if (String(filters[k] || "").trim() !== "") return true;
+    }
+    return false;
+  }
+
+  function activeFilterCount() {
+    let n = 0;
+    for (const k in FILTER_DEFAULTS) {
+      if (String(filters[k] || "").trim() !== "") n++;
+    }
+    return n;
+  }
+
+  /* Build the ref list matching the dashboard filters (quick/select + search go
+   * through the engine's fast mask path; ageing/date/amount ranges applied here). */
+  function buildFilteredRefs(engine, f, map) {
+    const quick = [];
+    const addQ = (x, val) => {
+      const c = map[x];
+      if (c !== undefined && c >= 0 && val !== "") quick.push({ c, value: val });
+    };
+    addQ("P", f.status);
+    addQ("F", f.origin);
+    addQ("G", f.destination);
+    addQ("R", f.month);
+    addQ("S", f.year);
+    addQ("X", f.type);
+    addQ("O", f.brand);
+
+    let refs = engine.filterSorted({ search: f.search, quick });
+
+    const wantAge = f.ageing !== "";
+    const from = f.from || "";
+    const to = f.to || "";
+    const minA = f.minAmt.trim() === "" ? null : Number(f.minAmt);
+    const maxA = f.maxAmt.trim() === "" ? null : Number(f.maxAmt);
+    const hasMin = minA !== null && Number.isFinite(minA);
+    const hasMax = maxA !== null && Number.isFinite(maxA);
+    if (!wantAge && !from && !to && !hasMin && !hasMax) return refs;
+
+    const cAge = map.T;
+    const cPick = map.Q;
+    const cAmt = map.K;
+    const out = [];
+    for (let i = 0; i < refs.length; i++) {
+      const ref = refs[i];
+      if (wantAge && cAge !== undefined) {
+        const raw = engine.getValue(ref, cAge);
+        const bi = ageBucketIndex(raw);
+        if (f.ageing === "unknown") {
+          if (bi !== -1) continue;
+        } else if (bi !== Number(f.ageing)) {
+          continue;
+        }
+      }
+      if (from || to) {
+        const pd = cPick !== undefined ? String(engine.getValue(ref, cPick) || "") : "";
+        if (!isIsoDate(pd)) continue;
+        if (from && pd < from) continue;
+        if (to && pd > to) continue;
+      }
+      if (hasMin || hasMax) {
+        const raw = cAmt !== undefined ? String(engine.getValue(ref, cAmt) || "").trim() : "";
+        const n = raw === "" ? NaN : Number(raw);
+        if (!Number.isFinite(n)) continue;
+        if (hasMin && n < minA) continue;
+        if (hasMax && n > maxA) continue;
+      }
+      out.push(ref);
+    }
+    return out;
+  }
+
+  /* ============================================================
+   * Aggregation over the dataset (base + locals, edits applied)
+   * ============================================================ */
+  function computeData(engine, refs) {
+    const map = colMap(engine);
+    const desc = (x) => {
+      const c = map[x];
+      if (c === undefined || c < 0) return null;
+      const col = engine.cols[c];
+      return { c, x, header: col.header, dict: col.dict, ids: col.ids, fill: 0 };
+    };
+    const D = {
+      cn: desc("B"),
+      origin: desc("F"),
+      dest: desc("G"),
+      booking: desc("J"),
+      amount: desc("K"),
+      deposit: desc("L"),
+      brand: desc("O"),
+      status: desc("P"),
+      pick: desc("Q"),
+      pickMonth: desc("R"),
+      ageing: desc("T"),
+      lastActivity: desc("V"),
+      courier: desc("Z"),
+      trackingCn: desc("BO"),
+      delivery: desc("BS"),
+    };
+
+    const nBase = engine.nBase;
+    const edits = engine.edits;
+    const hasEdits = edits && edits.size > 0;
+    const deleted = engine.deleted;
+    const local = engine.local || [];
+
+    function rvBase(d, i, ed) {
+      if (!d) return "";
+      if (ed !== undefined && Object.prototype.hasOwnProperty.call(ed, d.c)) {
+        const v = ed[d.c];
+        return v == null ? "" : String(v);
+      }
+      return d.dict[d.ids[i]];
+    }
+    function rvLocal(d, li) {
+      if (!d) return "";
+      const lv = local[li] && local[li].values;
+      if (!lv) return "";
+      const v = lv[d.c];
+      return v == null ? "" : String(v);
+    }
+
+    function bump(mapObj, key, amt) {
+      let o = mapObj.get(key);
+      if (!o) { o = { n: 0, amt: 0 }; mapObj.set(key, o); }
+      o.n++;
+      o.amt += amt;
+    }
+
+    const uniqueCns = new Set();
+    const statusMap = new Map();
+    const originMap = new Map();
+    const destMap = new Map();
+    const monthMap = new Map();
+    const brandMap = new Map();
+    const courierMap = new Map();
+
+    const ageCounts = new Array(AGE_DEFS.length).fill(0);
+    let ageUnknown = 0;
+
+    let totalRows = 0;
+    let amountSum = 0;
+    let amountCount = 0;
+    let amountMax = 0;
+    let minAmount = Infinity;
+    let depositSum = 0;
+    let pickMin = "", pickMax = "";
+    let bookingMin = "", bookingMax = "";
+    let lastMin = "", lastMax = "";
+
+    function processRow(isLocal, i, ed) {
+      const rv = isLocal ? (d) => rvLocal(d, i) : (d) => rvBase(d, i, ed);
+      totalRows++;
+
+      const cn = rv(D.cn);
+      if (D.cn && cn !== "") D.cn.fill++;
+      if (cn) uniqueCns.add(cn);
+
+      const amtRaw = rv(D.amount);
+      let amt = 0;
+      if (amtRaw !== "") {
+        const an = Number(amtRaw);
+        if (Number.isFinite(an)) {
+          amt = an;
+          if (an > amountMax) amountMax = an;
+          if (an < minAmount) minAmount = an;
+        }
+        if (D.amount) D.amount.fill++;
+        amountSum += amt;
+        amountCount++;
+      }
+
+      const depRaw = rv(D.deposit);
+      if (depRaw !== "") {
+        if (D.deposit) D.deposit.fill++;
+        const dn = Number(depRaw);
+        if (Number.isFinite(dn)) depositSum += dn;
+      }
+
+      const status = rv(D.status);
+      if (D.status && status !== "") D.status.fill++;
+      bump(statusMap, status, amt);
+
+      const origin = rv(D.origin);
+      if (D.origin && origin !== "") D.origin.fill++;
+      bump(originMap, origin, amt);
+
+      const dest = rv(D.dest);
+      if (D.dest && dest !== "") D.dest.fill++;
+      bump(destMap, dest, amt);
+
+      const month = rv(D.pickMonth);
+      if (month !== "") bump(monthMap, month, amt);
+
+      const brand = rv(D.brand);
+      if (D.brand && brand !== "") D.brand.fill++;
+      bump(brandMap, brand, amt);
+
+      const courier = rv(D.courier);
+      if (D.courier && courier !== "") D.courier.fill++;
+      bump(courierMap, courier, amt);
+
+      const tcn = rv(D.trackingCn);
+      if (D.trackingCn && tcn !== "") D.trackingCn.fill++;
+
+      const del = rv(D.delivery);
+      if (D.delivery && del !== "") D.delivery.fill++;
+
+      const ageRaw = rv(D.ageing);
+      const bi = ageBucketIndex(ageRaw);
+      if (bi === -1) ageUnknown++;
+      else ageCounts[bi]++;
+
+      const bdate = rv(D.booking);
+      if (bdate !== "") {
+        if (D.booking) D.booking.fill++;
+        if (isIsoDate(bdate)) {
+          if (!bookingMin || bdate < bookingMin) bookingMin = bdate;
+          if (!bookingMax || bdate > bookingMax) bookingMax = bdate;
+        }
+      }
+
+      const pdate = rv(D.pick);
+      if (pdate !== "") {
+        if (D.pick) D.pick.fill++;
+        if (isIsoDate(pdate)) {
+          if (!pickMin || pdate < pickMin) pickMin = pdate;
+          if (!pickMax || pdate > pickMax) pickMax = pdate;
+        }
+      }
+
+      const ldate = rv(D.lastActivity);
+      if (ldate !== "") {
+        if (D.lastActivity) D.lastActivity.fill++;
+        if (isIsoDate(ldate)) {
+          if (!lastMin || ldate < lastMin) lastMin = ldate;
+          if (!lastMax || ldate > lastMax) lastMax = ldate;
+        }
+      }
+    }
+
+    if (refs) {
+      for (let k = 0; k < refs.length; k++) {
+        const ref = refs[k];
+        if (ref < nBase) {
+          processRow(false, ref, hasEdits ? edits.get(ref) : undefined);
+        } else {
+          processRow(true, ref - nBase, undefined);
+        }
+      }
+    } else {
+      const deletedSet = deleted || new Set();
+      for (let i = 0; i < nBase; i++) {
+        if (deletedSet.has(i)) continue;
+        processRow(false, i, hasEdits ? edits.get(i) : undefined);
+      }
+      for (let li = 0; li < local.length; li++) processRow(true, li, undefined);
+    }
+
+    /* statuses (all, sorted desc by shipments) */
+    const statuses = Array.from(statusMap.entries())
+      .map(([key, o]) => ({ key, label: key === "" ? "(blank)" : key, n: o.n, amt: o.amt }))
+      .sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+
+    /* months (valid mmm-yyyy, chronological) */
+    const months = [];
+    for (const [key, o] of monthMap.entries()) {
+      const p = parseMonth(key);
+      if (!p) continue;
+      const name = MONTH_NAMES[p.mi];
+      months.push({
+        key,
+        t: p.t,
+        year: String(p.y),
+        labelFull: name + " " + p.y,
+        short: name + " " + String(p.y).slice(2),
+        n: o.n,
+        amt: o.amt,
+      });
+    }
+    months.sort((a, b) => a.t - b.t);
+
+    const yearMap = new Map();
+    for (const m of months) yearMap.set(m.year, (yearMap.get(m.year) || 0) + m.n);
+    const years = Array.from(yearMap.entries()).sort((a, b) => Number(b[0]) - Number(a[0]));
+
+    function listFromMap(mapObj, topN) {
+      const items = [];
+      let blank = { n: 0, amt: 0 };
+      let unique = 0;
+      for (const [key, o] of mapObj.entries()) {
+        if (key === "") { blank = o; continue; }
+        unique++;
+        items.push({ label: key, n: o.n, amt: o.amt });
+      }
+      items.sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+      return { top: items.slice(0, topN), blank, unique, all: items };
+    }
+
+    const origins = listFromMap(originMap, 10);
+    const destinations = listFromMap(destMap, 10);
+    const brands = listFromMap(brandMap, 10);
+    const couriers = listFromMap(courierMap, 10);
+
+    const ageBuckets = AGE_DEFS.map((d, i) => ({ label: d.label, n: ageCounts[i], color: d.color }));
+    if (ageUnknown > 0) ageBuckets.push({ label: "Unknown", n: ageUnknown, color: "linear-gradient(90deg,#94a3b8,#cbd5e1)" });
+
+    const fillDefs = [
+      ["CN", D.cn],
+      ["Booking Date", D.booking],
+      ["Pick Date", D.pick],
+      ["Last Activity", D.lastActivity],
+      ["Amount", D.amount],
+      ["Destination", D.dest],
+      ["Status", D.status],
+      ["Courier", D.courier],
+      ["Brand", D.brand],
+      ["Deposit Received", D.deposit],
+      ["Tracking CN", D.trackingCn],
+      ["DeliveryDate", D.delivery],
+    ];
+    const fillRates = fillDefs.filter(([, d]) => d).map(([label, d]) => ({
+      label: label + " (" + d.x + ")",
+      header: d.header,
+      filled: d.fill,
+      total: totalRows,
+      pct: totalRows ? (d.fill / totalRows) * 100 : 0,
+    }));
+
+    let universeRows = nBase - (deleted ? deleted.size : 0) + local.length;
+    if (refs) universeRows = Math.max(universeRows, 0);
+
+    return {
+      totalRows,
+      universeRows,
+      uniqueCns: uniqueCns.size,
+      amountSum,
+      amountCount,
+      amountMax,
+      minAmount: minAmount === Infinity ? 0 : minAmount,
+      avgAmount: totalRows ? amountSum / totalRows : 0,
+      depositSum,
+      depositCount: D.deposit ? D.deposit.fill : 0,
+      trackingRows: D.trackingCn ? D.trackingCn.fill : 0,
+      deliveryRows: D.delivery ? D.delivery.fill : 0,
+      statuses,
+      months,
+      years,
+      origins,
+      destinations,
+      brands,
+      couriers,
+      ageBuckets,
+      fillRates,
+      pickMin, pickMax, bookingMin, bookingMax, lastMin, lastMax,
+    };
+  }
+
+  /* ============================================================
+   * Dashboard filter bar
+   * ============================================================ */
+  function fillSelect(el, values, allLabel, sortFn) {
+    if (!el) return;
+    const cur = el.value;
+    if (sortFn) values.sort(sortFn);
+    el.innerHTML = `<option value="">${esc(allLabel)}</option>` +
+      values.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    if (cur && values.indexOf(cur) !== -1) el.value = cur;
+    else el.value = "";
+  }
+
+  function selectValues(engine, c) {
+    if (!engine || c === undefined || c < 0) return [];
+    try { return engine.uniqueFilterValues(c) || []; } catch (e) { return []; }
+  }
+
+  function buildFilters() {
+    const engine = window.hubpnEngine;
+    if (!engine || !engine.cols || !engine.cols.length) return;
+    const map = colMap(engine);
+    fillSelect($("dashFStatus"), selectValues(engine, map.P), "All Status");
+    fillSelect($("dashFOrigin"), selectValues(engine, map.F), "All Origins");
+    fillSelect($("dashFDest"), selectValues(engine, map.G), "All Destinations");
+    fillSelect($("dashFMonth"), selectValues(engine, map.R), "All Pick Months", (a, b) => {
+      const pa = parseMonth(a), pb = parseMonth(b);
+      if (pa && pb) return pb.t - pa.t;
+      if (pa) return -1;
+      if (pb) return 1;
+      return a.localeCompare(b);
+    });
+    fillSelect($("dashFYear"), selectValues(engine, map.S), "All Years", (a, b) => (Number(b) - Number(a)) || String(b).localeCompare(String(a)));
+    fillSelect($("dashFType"), selectValues(engine, map.X), "All TYPE");
+    fillSelect($("dashFBrand"), selectValues(engine, map.O), "All Brands");
+
+    // restore current filter values into the controls
+    for (const key of Object.keys(FILTER_DEFAULTS)) {
+      const el = $(filterElId(key));
+      if (!el) continue;
+      if (key === "ageing" || key === "from" || key === "to" || key === "minAmt" || key === "maxAmt" || key === "search") continue;
+      el.value = filters[key] || "";
+      if (el.value !== (filters[key] || "")) filters[key] = "";
+    }
+
+    // event bindings (first call only)
+    if (!buildFilters._bound) {
+      buildFilters._bound = true;
+      let timer = null;
+      const schedule = (delay) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => show(), delay);
+      };
+      const onText = (key) => {
+        const el = $(filterElId(key));
+        if (!el) return;
+        filters[key] = el.value;
+        schedule(300);
+      };
+      const onSelect = (key) => {
+        const el = $(filterElId(key));
+        if (!el) return;
+        filters[key] = el.value;
+        schedule(20);
+      };
+      ["search", "minAmt", "maxAmt"].forEach((key) => {
+        const el = $(filterElId(key));
+        if (el) el.addEventListener("input", () => onText(key));
+      });
+      ["status", "origin", "destination", "month", "year", "type", "brand", "ageing"].forEach((key) => {
+        const el = $(filterElId(key));
+        if (el) el.addEventListener("change", () => onSelect(key));
+      });
+      ["from", "to"].forEach((key) => {
+        const el = $(filterElId(key));
+        if (el) el.addEventListener("change", () => onSelect(key));
+      });
+      const clearBtn = $("dashClearBtn");
+      if (clearBtn) clearBtn.addEventListener("click", clearFilters);
+      const chips = $("dashChips");
+      if (chips) {
+        chips.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-dash-chip]");
+          if (!btn) return;
+          const key = btn.dataset.dashChip;
+          filters[key] = "";
+          const el = $(filterElId(key));
+          if (el) el.value = "";
+          show();
+        });
+      }
+    }
+  }
+
+  function filterElId(key) {
+    return {
+      search: "dashSearch",
+      status: "dashFStatus",
+      origin: "dashFOrigin",
+      destination: "dashFDest",
+      month: "dashFMonth",
+      year: "dashFYear",
+      type: "dashFType",
+      brand: "dashFBrand",
+      ageing: "dashFAgeing",
+      from: "dashFFrom",
+      to: "dashFTo",
+      minAmt: "dashFMinAmt",
+      maxAmt: "dashFMaxAmt",
+    }[key];
+  }
+
+  function clearFilters() {
+    filters = Object.assign({}, FILTER_DEFAULTS);
+    for (const key of Object.keys(FILTER_DEFAULTS)) {
+      const el = $(filterElId(key));
+      if (el) el.value = "";
+    }
+    show();
+  }
+
+  const FILTER_LABELS = {
+    search: "Search",
+    status: "Status",
+    origin: "Origin",
+    destination: "Destination",
+    month: "Pick Month",
+    year: "Year",
+    type: "TYPE",
+    brand: "Brand",
+    ageing: "Ageing",
+    from: "Pick Date ≥",
+    to: "Pick Date ≤",
+    minAmt: "Amount ≥",
+    maxAmt: "Amount ≤",
+  };
+
+  function renderFilterChips() {
+    const host = $("dashChips");
+    if (!host) return;
+    const chips = [];
+    for (const key of Object.keys(FILTER_DEFAULTS)) {
+      let val = String(filters[key] || "").trim();
+      if (!val) continue;
+      if (key === "ageing") {
+        val = val === "unknown" ? "Unknown" : AGE_DEFS[Number(val)] ? AGE_DEFS[Number(val)].label : val;
+      }
+      chips.push(`<button type="button" class="chip" data-dash-chip="${key}" title="Remove filter">` +
+        `<span>${esc(FILTER_LABELS[key])}: ${esc(val)}</span> ✕</button>`);
+    }
+    host.innerHTML = chips.join("");
+    host.hidden = chips.length === 0;
+  }
+
+  /* ============================================================
+   * Rendering
+   * ============================================================ */
+  let lastData = null;
+  let lastMetric = "count";
+  let showToken = 0;
+
+  function renderKpis(engine, d) {
+    const cs = engine.changeSummary ? engine.changeSummary() : { added: 0, edited: 0, deleted: 0 };
+    const fCount = activeFilterCount();
+    const hasLocalChanges = cs.added || cs.edited || cs.deleted;
+    const localNote = hasLocalChanges ? ` · local: +${fmtInt(cs.added)} / ${fmtInt(cs.edited)} edit / ${fmtInt(cs.deleted)} del` : "";
+    const kpis = [
+      { label: fCount ? "Filtered Shipments" : "Total Shipments", value: fmtInt(d.totalRows), note: (fCount ? `of ${fmtInt(d.universeRows)} rows · ${fmtInt(d.universeRows - d.totalRows)} filtered out` : `${fmtInt(engine.nBase)} original sheet rows`) + localNote },
+      { label: "Unique CNs", value: fmtInt(d.uniqueCns), note: "Tracking CNs: " + fmtInt(d.trackingRows) },
+      { label: "Total Amount", value: fmtMoneyCompact(d.amountSum), note: fmtMoneyFull(d.amountSum) },
+      { label: "Deposit Received", value: fmtMoneyCompact(d.depositSum), note: "Outstanding: " + fmtMoneyCompact(d.amountSum - d.depositSum) },
+      { label: "Avg Amount / Row", value: "Rs " + fmtInt(d.avgAmount), note: "Max single: " + fmtMoneyFull(d.amountMax) },
+      { label: "Tracked Shipments", value: fmtInt(d.trackingRows), note: fmtPct(d.trackingRows, d.totalRows) + " of rows · DeliveryDate " + fmtInt(d.deliveryRows) },
+    ];
+    const host = $("dashKpis");
+    if (host) {
+      host.innerHTML = kpis.map((k) =>
+        `<div class="kpi dash-kpi">` +
+          `<div class="kpi-label">${esc(k.label)}</div>` +
+          `<div class="kpi-value" title="${esc(k.value)}">${esc(k.value)}</div>` +
+          `<div class="kpi-note">${esc(k.note)}</div>` +
+        `</div>`
+      ).join("");
+    }
+  }
+
+  function renderStatusDonut(d) {
+    const top = d.statuses.slice(0, 9);
+    const rest = d.statuses.slice(9);
+    const slices = top.map((s, i) => ({ label: s.label, n: s.n, amt: s.amt, color: STATUS_PALETTE[i] }));
+    if (rest.length) {
+      let n = 0, amt = 0;
+      for (const s of rest) { n += s.n; amt += s.amt; }
+      slices.push({ label: "Other (" + rest.length + ")", n, amt, color: OTHER_COLOR, other: true });
+    }
+    const sum = slices.reduce((a, s) => a + s.n, 0) || 1;
+    const R = 70;
+    const C = 2 * Math.PI * R;
+    let off = 0;
+    let circles = "";
+    for (const s of slices) {
+      const len = (s.n / sum) * C;
+      if (len <= 0) continue;
+      const tip = `${s.label}: ${fmtShipments(s.n)} (${fmtPct(s.n, sum)}) · Rs ${fmtInt(s.amt)}`;
+      circles += `<circle cx="100" cy="100" r="${R}" fill="none" stroke="${s.color}" stroke-width="26" ` +
+        `stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" ` +
+        `transform="rotate(-90 100 100)"><title>${esc(tip)}</title></circle>`;
+      off += len;
+    }
+    const donutHost = $("dashStatusDonut");
+    if (donutHost) {
+      donutHost.innerHTML = d.totalRows
+        ? `<svg viewBox="0 0 200 200" role="img" aria-label="Shipments by status">` +
+            `<circle cx="100" cy="100" r="${R}" fill="none" stroke="#eef2f7" stroke-width="26"/>` +
+            circles +
+            `<text x="100" y="96" text-anchor="middle" class="donut-num">${esc(fmtCompactInt(sum))}</text>` +
+            `<text x="100" y="114" text-anchor="middle" class="donut-sub">Shipments</text>` +
+          `</svg>`
+        : `<p class="muted" style="padding:20px 0">No rows match the current filters.</p>`;
+    }
+    const legHost = $("dashStatusLegend");
+    if (legHost) {
+      legHost.innerHTML = slices.map((s) =>
+        `<div class="dleg" title="${esc(s.label + ": " + fmtInt(s.n) + " shipments · " + fmtPct(s.n, sum) + " · Rs " + fmtInt(s.amt))}">` +
+          `<span class="dleg-dot" style="background:${s.color}"></span>` +
+          `<span class="dleg-name">${esc(s.label)}</span>` +
+          `<span class="dleg-count">${fmtInt(s.n)}</span>` +
+          `<span class="dleg-pct">${fmtPct(s.n, sum)}</span>` +
+        `</div>`
+      ).join("");
+    }
+  }
+
+  function renderMonthlyChart(d, metric) {
+    const host = $("dashMonthlyChart");
+    const note = $("dashMonthlyNote");
+    if (!host) return;
+    const months = d.months;
+    if (!months.length) {
+      host.innerHTML = `<p class="muted" style="padding:20px 0">Monthly trend ke liye koi valid Pick Month nahi mila.</p>`;
+      if (note) note.textContent = "";
+      return;
+    }
+    const W = 860, H = 300, ml = 62, mr = 14, mt = 16, mb = 56;
+    const pw = W - ml - mr, ph = H - mt - mb;
+    const vals = months.map((m) => (metric === "amount" ? m.amt : m.n));
+    const rawMax = Math.max.apply(null, vals.concat([1]));
+    const max = niceMax(rawMax);
+    const bw = pw / months.length;
+    const barW = Math.min(32, Math.max(5, bw * 0.62));
+    const gradTop = metric === "amount" ? "#0d9488" : "#6366f1";
+    const gradBot = metric === "amount" ? "#22d3ee" : "#a5b4fc";
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly trend">`;
+    svg += `<defs><linearGradient id="dashBarGrad" x1="0" y1="0" x2="0" y2="1">` +
+      `<stop offset="0%" stop-color="${gradTop}"/><stop offset="100%" stop-color="${gradBot}"/>` +
+      `</linearGradient></defs>`;
+    for (let i = 0; i <= 4; i++) {
+      const y = mt + ph - (ph * i) / 4;
+      const v = (max * i) / 4;
+      svg += `<line x1="${ml}" y1="${y.toFixed(1)}" x2="${W - mr}" y2="${y.toFixed(1)}" ` +
+        `stroke="${i === 0 ? "#cbd5e1" : "#e2e8f0"}" stroke-width="1"/>`;
+      svg += `<text x="${ml - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="dchart-axis">` +
+        esc(metric === "amount" ? fmtAxisMoney(v) : fmtAxisCount(v)) + `</text>`;
+    }
+    months.forEach((m, i) => {
+      const v = vals[i];
+      const h = Math.max(0.5, (v / max) * ph);
+      const x = ml + i * bw + (bw - barW) / 2;
+      const y = mt + ph - h;
+      const tip = `${m.labelFull}: ${fmtShipments(m.n)} · Rs ${fmtInt(m.amt)}`;
+      svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" ` +
+        `rx="3" fill="url(#dashBarGrad)"><title>${esc(tip)}</title></rect>`;
+      const cx = ml + i * bw + bw / 2;
+      const ly = mt + ph + 15;
+      svg += `<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="end" ` +
+        `transform="rotate(-42 ${cx.toFixed(1)} ${ly.toFixed(1)})" class="dchart-xlabel">${esc(m.short)}</text>`;
+    });
+    svg += `</svg>`;
+    host.innerHTML = svg;
+
+    const peakIdx = vals.indexOf(rawMax);
+    const peak = months[peakIdx];
+    if (note) {
+      if (metric === "amount") {
+        const avg = d.amountSum / months.length;
+        note.innerHTML = `Peak amount month: <strong>${esc(peak.labelFull)}</strong> — ${fmtMoneyFull(peak.amt)} · Avg/month: ${fmtMoneyCompact(avg)}`;
+      } else {
+        const total = months.reduce((a, m) => a + m.n, 0);
+        note.innerHTML = `Peak month: <strong>${esc(peak.labelFull)}</strong> — ${esc(fmtShipments(peak.n))} · Avg/month: ${fmtInt(total / months.length)}`;
+      }
+    }
+  }
+
+  function renderBarList(hostId, items, opts) {
+    opts = opts || {};
+    const host = $(hostId);
+    if (!host) return;
+    if (!items || !items.length || !opts.total) {
+      host.innerHTML = `<p class="muted">No data available.</p>`;
+      return;
+    }
+    const total = opts.total || 1;
+    const max = Math.max.apply(null, items.map((i) => i.n).concat([1]));
+    host.innerHTML = items.map((it, i) => {
+      const width = Math.max(1.2, (it.n / max) * 100);
+      const tip = `${it.label}: ${fmtShipments(it.n)} (${fmtPct(it.n, total)}) · Rs ${fmtInt(it.amt)}`;
+      const bg = it.color || opts.color || "";
+      return `<div class="dbar" title="${esc(tip)}">` +
+        `<div class="dbar-head">` +
+          `<span class="dbar-label">${opts.rank ? `<span class="dbar-rank">${i + 1}</span>` : ""}${esc(it.label)}</span>` +
+          `<span class="dbar-val">${fmtInt(it.n)}<small>${fmtPct(it.n, total)}</small></span>` +
+        `</div>` +
+        `<div class="dbar-track"><div class="dbar-fill" style="width:${width.toFixed(2)}%${bg ? ";background:" + bg : ""}"></div></div>` +
+      `</div>`;
+    }).join("");
+  }
+
+  function renderStatusTable(d) {
+    const host = $("dashStatusTable");
+    if (!host) return;
+    const colorByKey = new Map();
+    d.statuses.forEach((s, i) => colorByKey.set(s.key, i < 9 ? STATUS_PALETTE[i] : OTHER_COLOR));
+    const total = d.totalRows || 1;
+    const rows = d.statuses.map((s) => {
+      const avg = s.n ? s.amt / s.n : 0;
+      return `<tr>` +
+        `<td><span class="sdot" style="background:${colorByKey.get(s.key)}"></span><strong>${esc(s.label)}</strong></td>` +
+        `<td class="num">${fmtInt(s.n)}</td>` +
+        `<td class="num">${fmtPct(s.n, total)}</td>` +
+        `<td class="num">${fmtInt(s.amt)}</td>` +
+        `<td class="num">${fmtInt(avg)}</td>` +
+      `</tr>`;
+    }).join("");
+    const avgTotal = d.totalRows ? d.amountSum / d.totalRows : 0;
+    const foot = `<tr>` +
+      `<td>Total</td>` +
+      `<td class="num">${fmtInt(d.totalRows)}</td>` +
+      `<td class="num">${d.totalRows ? "100.0%" : "0.0%"}</td>` +
+      `<td class="num">${fmtInt(d.amountSum)}</td>` +
+      `<td class="num">${fmtInt(avgTotal)}</td>` +
+    `</tr>`;
+    host.innerHTML = d.statuses.length
+      ? rows + foot
+      : `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">No rows match the current filters.</td></tr>`;
+  }
+
+  function renderFacts(engine, d, ms) {
+    const host = $("dashFacts");
+    const fillHost = $("dashFillRates");
+    if (!host || !fillHost) return;
+    const cs = engine.changeSummary ? engine.changeSummary() : { added: 0, edited: 0, deleted: 0 };
+    const hasChanges = cs.added || cs.edited || cs.deleted;
+    const changeText = hasChanges
+      ? `+${fmtInt(cs.added)} added · ${fmtInt(cs.edited)} edited · ${fmtInt(cs.deleted)} deleted`
+      : "None (original sheet data)";
+    const yText = d.years.length ? d.years.map(([y, n]) => `${y}: ${fmtInt(n)}`).join(" · ") : "—";
+    const fs = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+    const formulaText = fs.loaded
+      ? `Live ✓ · NOW() = ${fs.nowDate} (serial ${fs.now}) · recalc ${fmtInt(ms)} ms`
+      : "Not loaded";
+    const fCount = activeFilterCount();
+    const facts = [
+      ["Sheet / source", `${engine.meta ? engine.meta.sheet : "all"} · ${(engine.meta && engine.meta.sourceFile) || "master hub pn 10-oct-26.xlsx"}`],
+      ["Rows in dashboard", `${fmtInt(d.totalRows)} of ${fmtInt(d.universeRows)}${fCount ? ` · ${fCount} filter(s) active` : " · no filters"}`],
+      ["Pick Date range", d.pickMin && d.pickMax ? `${d.pickMin} → ${d.pickMax}` : "—"],
+      ["Booking Date range", d.bookingMin && d.bookingMax ? `${d.bookingMin} → ${d.bookingMax}` : "—"],
+      ["Last Activity range", d.lastMin && d.lastMax ? `${d.lastMin} → ${d.lastMax}` : "—"],
+      ["Year split (Pick Date)", yText],
+      ["Unique Origins / Destinations", `${fmtInt(d.origins.unique)} / ${fmtInt(d.destinations.unique)}`],
+      ["Amount range", d.totalRows ? `${fmtMoneyFull(d.minAmount)} → ${fmtMoneyFull(d.amountMax)}` : "—"],
+      ["Deposit received rows", `${fmtInt(d.depositCount)} (${fmtPct(d.depositCount, d.totalRows)}) · ${fmtMoneyCompact(d.depositSum)}`],
+      ["Tracking data (BO CN)", `${fmtInt(d.trackingRows)} (${fmtPct(d.trackingRows, d.totalRows)}) · DeliveryDate ${fmtInt(d.deliveryRows)}`],
+      ["Local changes", changeText],
+      ["Live formulas", formulaText],
+    ];
+    host.innerHTML = facts.map(([label, val]) =>
+      `<div class="dfact"><span>${esc(label)}</span><strong>${esc(val)}</strong></div>`
+    ).join("");
+
+    fillHost.innerHTML = d.fillRates.map((f) => {
+      const cls = f.pct >= 80 ? "" : f.pct >= 30 ? " warn" : " low";
+      return `<div class="dfill" title="${esc(f.label + ": " + fmtInt(f.filled) + " / " + fmtInt(f.total) + " rows")}">` +
+        `<div class="dfill-head"><span class="dfill-label">${esc(f.label)}</span>` +
+        `<span class="dfill-val">${fmtInt(f.filled)} · ${f.pct.toFixed(1)}%</span></div>` +
+        `<div class="dfill-track"><div class="dfill-bar${cls}" style="width:${Math.max(0.6, Math.min(100, f.pct)).toFixed(1)}%"></div></div>` +
+      `</div>`;
+    }).join("");
+  }
+
+  function renderAll(engine, d, ms) {
+    const stamp = new Date();
+    const p = (x) => String(x).padStart(2, "0");
+    const time = `${p(stamp.getHours())}:${p(stamp.getMinutes())}:${p(stamp.getSeconds())}`;
+    const fs = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+    const cs = engine.changeSummary ? engine.changeSummary() : { added: 0, edited: 0, deleted: 0 };
+    const changed = cs.added || cs.edited || cs.deleted;
+    const fCount = activeFilterCount();
+
+    const badge = $("dashRowsBadge");
+    if (badge) {
+      badge.textContent = (fCount ? fmtInt(d.totalRows) + " of " + fmtInt(d.universeRows) : fmtInt(d.totalRows)) +
+        " rows" + (fCount ? " · filtered" : "") + (changed ? " · local changes" : "");
+    }
+    const upd = $("dashUpdated");
+    if (upd) {
+      upd.textContent =
+        `Updated ${time} · calculated in ${fmtInt(ms)} ms` +
+        (fCount ? ` · ${fCount} filter(s) active` : " · full data") +
+        (fs.loaded ? ` · live NOW() = ${fs.nowDate}` : "");
+    }
+    const info = $("dashFilteredInfo");
+    if (info) {
+      info.textContent = fCount
+        ? `Filtered view: ${fmtInt(d.totalRows)} of ${fmtInt(d.universeRows)} rows (${fmtPct(d.totalRows, d.universeRows)}) — neeche ke tamam KPIs, charts aur tables isi filtered data par hain.`
+        : `Full data: tamam ${fmtInt(d.totalRows)} rows par calculate ho raha hai. Upar ke filters se dashboard ko filter karein.`;
+    }
+
+    renderFilterChips();
+    renderKpis(engine, d);
+    renderStatusDonut(d);
+    renderMonthlyChart(d, lastMetric);
+
+    renderBarList("dashOrigins", d.origins.top, {
+      rank: true,
+      total: d.totalRows,
+      color: "linear-gradient(90deg,#4f46e5,#22d3ee)",
+    });
+    renderBarList("dashDestinations", d.destinations.top, {
+      rank: true,
+      total: d.totalRows,
+      color: "linear-gradient(90deg,#0d9488,#34d399)",
+    });
+    renderBarList("dashAgeing", d.ageBuckets, { total: d.totalRows });
+    renderBarList("dashBrands", d.brands.top, {
+      rank: true,
+      total: d.totalRows,
+      color: "linear-gradient(90deg,#d97706,#fbbf24)",
+    });
+    renderBarList("dashCouriers", d.couriers.top, {
+      rank: true,
+      total: d.totalRows,
+      color: "linear-gradient(90deg,#7c3aed,#e879f9)",
+    });
+
+    const bNote = $("dashBrandsNote");
+    if (bNote) bNote.textContent = `Column O · BRAND · top 10` +
+      (d.brands.blank.n ? ` · not set: ${fmtInt(d.brands.blank.n)} (${fmtPct(d.brands.blank.n, d.totalRows)})` : "");
+    const cNote = $("dashCouriersNote");
+    if (cNote) cNote.textContent = `Column Z · Courier · top 10` +
+      (d.couriers.blank.n ? ` · not assigned: ${fmtInt(d.couriers.blank.n)} (${fmtPct(d.couriers.blank.n, d.totalRows)})` : "");
+
+    const oNote = $("dashOriginsNote");
+    if (oNote) oNote.textContent = `Column F · Origin · top 10 of ${fmtInt(d.origins.unique)} origins`;
+    const dNote = $("dashDestinationsNote");
+    if (dNote) dNote.textContent = `Column G · Destination · top 10 of ${fmtInt(d.destinations.unique)} destinations`;
+    const aNote = $("dashAgeingNote");
+    if (aNote) aNote.textContent = `Column T · ageing (live NOW()) · din ke buckets`;
+
+    renderStatusTable(d);
+    renderFacts(engine, d, ms);
+  }
+
+  /* ============================================================
+   * Entry points
+   * ============================================================ */
+  function runShow() {
+    const engine = window.hubpnEngine;
+    if (!engine || !engine.cols || !engine.cols.length) return;
+    buildFilters();
+    const token = ++showToken;
+    const btn = $("dashRefreshBtn");
+    if (btn) btn.disabled = true;
+    const upd = $("dashUpdated");
+    const prevText = upd ? upd.textContent : "";
+    if (upd) upd.textContent = hasActiveDashFilters() ? "Applying filters & calculating dashboard…" : "Calculating full data dashboard…";
+    // yield to paint the loading state before the synchronous aggregation
+    setTimeout(() => {
+      if (token !== showToken) return;
+      const t0 = performance.now();
+      try {
+        const map = colMap(engine);
+        let refs = null;
+        if (hasActiveDashFilters()) refs = buildFilteredRefs(engine, filters, map);
+        const data = computeData(engine, refs);
+        const ms = performance.now() - t0;
+        lastData = data;
+        renderAll(engine, data, ms);
+      } catch (err) {
+        console.error(err);
+        if (upd) upd.textContent = (prevText || "") + " · Error: " + (err && err.message ? err.message : String(err));
+      } finally {
+        if (token === showToken && btn) btn.disabled = false;
+      }
+    }, 30);
+  }
+  function show() { runShow(); }
+  function refresh() { runShow(); }
+
+  function init() {
+    const refreshBtn = $("dashRefreshBtn");
+    if (refreshBtn) refreshBtn.addEventListener("click", refresh);
+    const view = $("view-dashboard");
+    if (view) {
+      view.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-dash-metric]");
+        if (!btn || !lastData) return;
+        lastMetric = btn.dataset.dashMetric === "amount" ? "amount" : "count";
+        view.querySelectorAll("[data-dash-metric]").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        renderMonthlyChart(lastData, lastMetric);
+      });
+    }
+  }
+
+  init();
+  window.HubDashboard = { show, refresh, computeData, buildFilteredRefs, getFilters: () => Object.assign({}, filters) };
+})();

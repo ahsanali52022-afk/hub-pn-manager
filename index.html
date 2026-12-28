@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=5" />
+  <link rel="stylesheet" href="css/style.css?v=7" />
 </head>
 <body>
   <header class="topbar">
@@ -23,6 +23,7 @@
       </div>
       <nav class="tabs" aria-label="Primary">
         <button class="tab active" data-view="table">Table</button>
+        <button class="tab" data-view="dashboard">Dashboard</button>
         <button class="tab" data-view="lastactivity">Last Activity</button>
         <button class="tab" data-view="data">Import / Export</button>
         <button class="tab" data-view="help">Help</button>
@@ -106,6 +107,189 @@
             </div>
           </div>
         </article>
+      </section>
+
+      <!-- ================= DASHBOARD VIEW ================= -->
+      <section class="view" id="view-dashboard">
+        <article class="card dash-hero">
+          <div class="card-head">
+            <div>
+              <h2>Full Data Dashboard</h2>
+              <p class="muted">Sheet <strong>all</strong> ke tamam rows (local add / edit / delete shamil) ka live summary — upar ke filters lagane par har KPI, chart aur table foran update hota hai.</p>
+              <p class="muted" id="dashUpdated">Dashboard loading…</p>
+            </div>
+            <div class="card-actions dash-actions">
+              <span class="pill dash-pill" id="dashRowsBadge">—</span>
+              <button class="btn btn-sm" id="dashRefreshBtn" type="button">↻ Refresh</button>
+            </div>
+          </div>
+
+          <div class="dash-filters" id="dashFilters">
+            <div class="dash-f-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+              <input type="search" id="dashSearch" class="input" autocomplete="off" placeholder="Search all columns… CN, consignee, city, courier, status, remarks" />
+            </div>
+            <select id="dashFStatus" class="input input-sm" title="Filter by status"><option value="">All Status</option></select>
+            <select id="dashFOrigin" class="input input-sm" title="Filter by origin"><option value="">All Origins</option></select>
+            <select id="dashFDest" class="input input-sm" title="Filter by destination"><option value="">All Destinations</option></select>
+            <select id="dashFMonth" class="input input-sm" title="Filter by Pick Month"><option value="">All Pick Months</option></select>
+            <select id="dashFYear" class="input input-sm" title="Filter by Year"><option value="">All Years</option></select>
+            <select id="dashFType" class="input input-sm" title="Filter by TYPE"><option value="">All TYPE</option></select>
+            <select id="dashFBrand" class="input input-sm" title="Filter by BRAND"><option value="">All Brands</option></select>
+            <select id="dashFAgeing" class="input input-sm" title="Filter by ageing bucket">
+              <option value="">All Ageing</option>
+              <option value="0">0–7 din</option>
+              <option value="1">8–15 din</option>
+              <option value="2">16–30 din</option>
+              <option value="3">31–60 din</option>
+              <option value="4">61–180 din</option>
+              <option value="5">181–365 din</option>
+              <option value="6">365+ din</option>
+              <option value="unknown">Unknown</option>
+            </select>
+          </div>
+          <div class="dash-filters dash-filters-2">
+            <label class="dash-date">Pick Date from
+              <input type="date" id="dashFFrom" class="input input-sm" />
+            </label>
+            <label class="dash-date">to
+              <input type="date" id="dashFTo" class="input input-sm" />
+            </label>
+            <label class="dash-date">Amount ≥
+              <input type="number" id="dashFMinAmt" class="input input-sm" min="0" step="any" placeholder="0" />
+            </label>
+            <label class="dash-date">Amount ≤
+              <input type="number" id="dashFMaxAmt" class="input input-sm" min="0" step="any" placeholder="any" />
+            </label>
+            <button class="btn btn-sm btn-ghost" id="dashClearBtn" type="button">Clear filters</button>
+          </div>
+          <div class="chips" id="dashChips" hidden></div>
+          <p class="muted dash-filtered-info" id="dashFilteredInfo"></p>
+        </article>
+
+        <div class="kpis dash-kpis" id="dashKpis"></div>
+
+        <div class="dash-grid dash-grid-wide">
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Status Breakdown</h2>
+                <p class="muted">Column P · status · top 9 + Other</p>
+              </div>
+            </div>
+            <div class="dash-donut-wrap">
+              <div class="dash-donut" id="dashStatusDonut"></div>
+              <div class="dash-legend" id="dashStatusLegend"></div>
+            </div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Monthly Trend</h2>
+                <p class="muted">Column R · Pick Month (live formula)</p>
+              </div>
+              <div class="dash-toggle-group" role="group" aria-label="Monthly chart metric">
+                <button type="button" class="dash-toggle active" data-dash-metric="count">Shipments</button>
+                <button type="button" class="dash-toggle" data-dash-metric="amount">Amount</button>
+              </div>
+            </div>
+            <div class="dash-chart" id="dashMonthlyChart"></div>
+            <p class="muted dash-chart-note" id="dashMonthlyNote"></p>
+          </article>
+        </div>
+
+        <div class="dash-grid dash-grid-3">
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Top Origins</h2>
+                <p class="muted" id="dashOriginsNote">Column F · Origin</p>
+              </div>
+            </div>
+            <div class="dbar-list" id="dashOrigins"></div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Top Destinations</h2>
+                <p class="muted" id="dashDestinationsNote">Column G · Destination</p>
+              </div>
+            </div>
+            <div class="dbar-list" id="dashDestinations"></div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Ageing Distribution</h2>
+                <p class="muted" id="dashAgeingNote">Column T · ageing</p>
+              </div>
+            </div>
+            <div class="dbar-list" id="dashAgeing"></div>
+          </article>
+        </div>
+
+        <div class="dash-grid dash-grid-2">
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Top Brands</h2>
+                <p class="muted" id="dashBrandsNote">Column O · BRAND · top 10</p>
+              </div>
+            </div>
+            <div class="dbar-list" id="dashBrands"></div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Top Couriers</h2>
+                <p class="muted" id="dashCouriersNote">Column Z · Courier · top 10</p>
+              </div>
+            </div>
+            <div class="dbar-list" id="dashCouriers"></div>
+          </article>
+        </div>
+
+        <div class="dash-grid dash-grid-wide">
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Status Details</h2>
+                <p class="muted">Har status ke shipments, share aur amount</p>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="data-table simple dash-status-table">
+                <thead>
+                  <tr>
+                    <th>Status</th>
+                    <th class="num">Shipments</th>
+                    <th class="num">Share</th>
+                    <th class="num">Amount (Rs)</th>
+                    <th class="num">Avg / Row</th>
+                  </tr>
+                </thead>
+                <tbody id="dashStatusTable">
+                  <tr><td colspan="5" class="muted" style="text-align:center;padding:18px">Loading…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Data Overview &amp; Completeness</h2>
+                <p class="muted">Key facts aur columns ki fill rate (filtered rows par)</p>
+              </div>
+            </div>
+            <div class="dash-fill-grid" id="dashFillRates"></div>
+            <div class="dash-facts" id="dashFacts"></div>
+          </article>
+        </div>
       </section>
 
       <!-- ================= IMPORT / EXPORT VIEW ================= -->
@@ -209,6 +393,7 @@
             <li><strong>Live Excel formulas</strong> — <code>C, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, BB, BC, BD, BE, BF</code> har row par live calculate hote hain; <code>AT, BH, BP, BQ</code> sheet ki formula rows par live hain. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. <span id="helpFormulaStatus" class="muted">loading…</span></li>
             <li><strong>NOW() live hai</strong> — ageing, SLA, status dates har baar page load / recalc par current local date (<code>NOW()</code>) se calculate hote hain, is liye excel ke purane cached values se ageing har roz barhti hai.</li>
             <li><strong>Local rows (add / import)</strong> — 26 auto formula columns khud calculate hoti hain; <code>A</code> index auto-number hota hai; <code>AT</code> / <code>BH</code> local rows me aap edit kar sakte hain. Base rows par formula cells edit nahi hoti.</li>
+            <li><strong>Dashboard</strong> tab - poori <code>all</code> sheet ka live dashboard: KPI cards (shipments, unique CNs, total amount, deposit, average, tracked), status donut, monthly trend (Shipments / Amount), top origins, destinations, ageing buckets, brands, couriers, status details table aur data completeness/fill rates. Dashboard par <strong>full filters</strong> (search all columns, status, origin, destination, pick month, year, TYPE, brand, ageing bucket, pick date range, amount range) lagte hain aur har KPI/chart/table filtered data par update hota hai. Local add/edit/delete bhi shamil hote hain.</li>
             <li><strong>Last Activity</strong> tab - master file ki <code>last activity</code> sheet alag view mein dikhati hai (source: <code>data/last_activity.js</code>).</li>
             <li>Data static files se load hota hai (GitHub Pages) - koi server ya login required nahi.</li>
           </ul>
@@ -443,10 +628,11 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=5"></script>
-  <script src="js/formulas.js?v=5"></script>
+  <script src="js/engine.js?v=7"></script>
+  <script src="js/formulas.js?v=7"></script>
   <script src="data/last_activity.js"></script>
   <script src="js/last_activity.js"></script>
-  <script src="js/app.js?v=5"></script>
+  <script src="js/app.js?v=7"></script>
+  <script src="js/dashboard.js?v=7"></script>
 </body>
 </html>

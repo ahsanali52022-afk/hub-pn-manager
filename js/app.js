@@ -72,6 +72,7 @@
   };
 
   const engine = new HubEngine();
+  window.hubpnEngine = engine;
   const IDX = {};
   const state = {
     search: "",
@@ -1421,6 +1422,7 @@
   function switchView(view) {
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
+    if (view === "dashboard" && window.HubDashboard) window.HubDashboard.show();
   }
 
   function bindEvents() {
