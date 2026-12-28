@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=12" />
+  <link rel="stylesheet" href="css/style.css?v=13" />
 </head>
 <body>
   <header class="topbar">
@@ -320,6 +320,7 @@
             </div>
             <ul class="info-list">
               <li>File ke rows table me <strong>naye records</strong> ke tor par add hote hain.</li>
+              <li><strong>Duplicate CN skip:</strong> jis row ka CN (column B) pehle se table me maujood hai — ya file me dobara aata hai — wo row automatically skip ho jati hai; sirf nayi CNs add hoti hain. (Bina CN wali rows add hoti hain.)</li>
               <li>Headers auto-detect hote hain; import se pehle column mapping check / change kar sakte hain.</li>
               <li><strong>Formula columns</strong> (ƒ) import file se ignore hote hain — naye rows ki formulas save/import ke baad live calculate hoti hain. <code>AT</code>/<code>BH</code> local rows me aap ka entered data rehta hai.</li>
               <li>Bulk add ke baad <strong>Export</strong> se backup zaroor le lein.</li>
@@ -402,7 +403,7 @@
             <li><strong>Search</strong> works across all columns at once; combine multiple words (all words must match, in any column). Use the dropdowns or the <em>Column filters</em> row for column-specific filtering.</li>
             <li><strong>Click any column header</strong> to sort (ascending / descending). Horizontal scroll karein — pehle columns screen par fix rehte hain.</li>
             <li><strong>Click any table value</strong> — kisi bhi row ki kisi bhi cell par click karne se us row ka poora data row modal me khul jata hai. Wahan se saare editable columns (jaise <code>clarence</code>, <code>Remark a</code>, <code>clarence end</code>) edit kar ke Save karein; Edit / Del buttons bhi kaam karte hain.</li>
-            <li><strong>Add Row</strong> / <strong>Edit</strong> / <strong>Delete</strong> local changes hain; <strong>Bulk Add from File</strong> se CSV / Excel / JSON ke records ek sath add hote hain.</li>
+            <li><strong>Add Row</strong> / <strong>Edit</strong> / <strong>Delete</strong> local changes hain; <strong>Bulk Add from File</strong> se CSV / Excel / JSON ke records ek sath add hote hain. Bulk Add me jo CN (column B) pehle se table me maujood hai ya file ke andar duplicate hai, wo rows skip ho jati hain — result me added aur skipped rows ki ginti dikhti hai.</li>
             <li><strong>Import &amp; Update</strong> file ke CN ko existing rows se match kar ke update karta hai aur naye CN add karta hai.</li>
             <li><strong>Export</strong> - CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup. Bari files native <strong>Save As</strong> dialog ke zariye stream ho kar disk par save hoti hain; picker support na hone par normal download fallback chalta hai.</li>
             <li><strong>Live Excel formulas</strong> — <code>C, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, BB, BC, BD, BE, BF</code> har row par live calculate hote hain; <code>AT, BH, BP, BQ</code> sheet ki formula rows par live hain. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. <span id="helpFormulaStatus" class="muted">loading…</span></li>
@@ -678,11 +679,11 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=12"></script>
-  <script src="js/formulas.js?v=12"></script>
-  <script src="data/last_activity.js?v=12"></script>
-  <script src="js/last_activity.js?v=12"></script>
-  <script src="js/app.js?v=12"></script>
-  <script src="js/dashboard.js?v=12"></script>
+  <script src="js/engine.js?v=13"></script>
+  <script src="js/formulas.js?v=13"></script>
+  <script src="data/last_activity.js?v=13"></script>
+  <script src="js/last_activity.js?v=13"></script>
+  <script src="js/app.js?v=13"></script>
+  <script src="js/dashboard.js?v=13"></script>
 </body>
 </html>

@@ -618,14 +618,44 @@
 
     async bulkAdd(rowValuesList, opts = {}) {
       const autoIndex = opts.autoIndex !== false;
+      const skipExisting = opts.skipExisting !== false;
+      const matchCol = opts.matchCol == null ? (this.colIndex.cn >= 0 ? this.colIndex.cn : 1) : opts.matchCol;
       const nCols = this.cols.length;
       const nRows = rowValuesList.length;
       const nextIdx = this.nextIndex();
       let idxCounter = nextIdx;
-      const prep = new Array(nRows);
       const localFlags = this.localFormulaFlags;
+
+      // CN numbers already present in active rows (base + local) are skipped.
+      const seen = new Set();
+      if (skipExisting) {
+        const mcCol = this.cols[matchCol];
+        const hasBaseEdits = this.edits.size > 0;
+        for (let i = 0; i < this.nBase; i++) {
+          if (this.deleted.has(i)) continue;
+          let v = mcCol.dict[mcCol.ids[i]];
+          if (hasBaseEdits) {
+            const ed = this.edits.get(i);
+            if (ed && Object.prototype.hasOwnProperty.call(ed, matchCol)) v = ed[matchCol];
+          }
+          const k = normalizeText(v);
+          if (k) seen.add(k);
+        }
+        for (let li = 0; li < this.local.length; li++) {
+          const k = normalizeText(this.local[li].values[matchCol]);
+          if (k) seen.add(k);
+        }
+      }
+
+      const prep = [];
+      let skipped = 0;
       for (let i = 0; i < nRows; i++) {
         const src = rowValuesList[i] || [];
+        if (skipExisting) {
+          const key = normalizeText(src[matchCol]);
+          if (key && seen.has(key)) { skipped++; continue; }
+          if (key) seen.add(key);
+        }
         const vals = new Array(nCols);
         for (let c = 0; c < nCols; c++) {
           vals[c] = (localFlags && localFlags[c]) ? "" : (src[c] == null ? "" : String(src[c]));
@@ -633,16 +663,17 @@
         if (autoIndex && vals[0] === "") vals[0] = String(idxCounter++);
         const n0 = Number(vals[0]);
         if (Number.isFinite(n0) && n0 >= idxCounter) idxCounter = n0 + 1;
-        prep[i] = vals;
+        prep.push(vals);
       }
       this._nextIndex = idxCounter;
+      const added = prep.length;
       const startLocalIdx = this.local.length;
       await this._appendPrepared(prep, opts.onProgress);
-      if (this.formulas && this.formulas.loaded && nRows) {
+      if (this.formulas && this.formulas.loaded && added) {
         this.formulas.recalcLocalRange(this, this.nBase + startLocalIdx, this.nBase + this.local.length);
         this.formulas.refreshLookups(this);
       }
-      return { added: nRows, updated: 0, skipped: 0 };
+      return { added, updated: 0, skipped };
     }
 
     async upsertRows(rowValuesList, opts = {}) {

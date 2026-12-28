@@ -757,7 +757,7 @@
     $("importTitle").textContent = upsert ? "Import & Update from File" : "Bulk Add from File";
     $("importModeDesc").textContent = upsert
       ? "File ke rows match column (default CN) se existing rows se match honge: matching rows update hongi aur naye rows add honge. Aap chahein to 'Only update existing rows' bhi choose kar sakte hain."
-      : "File ke tamam rows table me naye local records ke tor par add honge. File choose karein — CSV, TSV, Excel (.xlsx / .xls) ya JSON.";
+      : "File ke rows table me naye local records ke tor par add honge — lekin agar CN (column B) pehle se table me maujood hai ya file me dobara aata hai to wo row skip ho jayegi. File choose karein — CSV, TSV, Excel (.xlsx / .xls) ya JSON.";
     $("importGoBtn").textContent = upsert ? "Import Rows" : "Add Rows";
     $("importGoBtn").disabled = true;
     $("importHeader").checked = true;
@@ -1178,6 +1178,7 @@
     try {
       const list = buildImportList();
       let msg;
+      let msgCls = "ok";
       if (mode === "upsert") {
         const res = await engine.upsertRows(list, {
           matchCol: Number($("importMatchCol").value),
@@ -1192,10 +1193,20 @@
       } else {
         const res = await engine.bulkAdd(list, {
           autoIndex: $("importAutoIndex").checked,
+          skipExisting: true,
+          matchCol: IDX.cn >= 0 ? IDX.cn : 1,
           onProgress: (f, d, t) => setImportProgress(f, d, t),
         });
-        msg = `${fmtInt(res.added)} rows bulk add ho gaye ✓`;
-        toast(`${fmtInt(res.added)} rows added ✓`);
+        const skipped = res.skipped || 0;
+        if (res.added > 0) {
+          msg = `${fmtInt(res.added)} rows bulk add ho gaye ✓` +
+            (skipped ? ` · ${fmtInt(skipped)} rows skipped (CN pehle se table me hai ya file me duplicate hai)` : "");
+          toast(`${fmtInt(res.added)} rows added ✓` + (skipped ? ` · ${fmtInt(skipped)} skipped` : ""));
+        } else {
+          msg = `Koi nayi row add nahi hui — ${fmtInt(skipped)} rows skipped (CN pehle se table me hai ya file me duplicate hai).`;
+          msgCls = "warn";
+          toast(`${fmtInt(skipped)} rows skipped — CN already exists`);
+        }
       }
       setImportProgress(1, n, n);
 
@@ -1212,7 +1223,7 @@
       $("importDzTitle").textContent = "Choose a file or drop it here";
       $("importMapTable").querySelector("tbody").innerHTML = "";
       $("importPreviewWrap").innerHTML = "";
-      showImportMsg(msg, "ok");
+      showImportMsg(msg, msgCls);
 
       refreshQuickSelects();
       datalistsDirty = true;
