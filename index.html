@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=7" />
+  <link rel="stylesheet" href="css/style.css?v=8" />
 </head>
 <body>
   <header class="topbar">
@@ -198,6 +198,19 @@
             <p class="muted dash-chart-note" id="dashMonthlyNote"></p>
           </article>
         </div>
+
+        <article class="card dash-card dash-pivot-card">
+          <div class="card-head">
+            <div>
+              <h2>INPROCESS COD DATA</h2>
+              <p class="muted" id="dashPivotNote">Excel pivot format · Count of cn · main station × Pick Month / status</p>
+            </div>
+            <span class="pill dash-pill" id="dashPivotBadge">—</span>
+          </div>
+          <div class="table-wrap dash-pivot-wrap">
+            <table class="dash-pivot-table" id="dashPivotTable" aria-label="INPROCESS COD DATA pivot table"></table>
+          </div>
+        </article>
 
         <div class="dash-grid dash-grid-3">
           <article class="card dash-card">
@@ -393,7 +406,7 @@
             <li><strong>Live Excel formulas</strong> — <code>C, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, BB, BC, BD, BE, BF</code> har row par live calculate hote hain; <code>AT, BH, BP, BQ</code> sheet ki formula rows par live hain. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. <span id="helpFormulaStatus" class="muted">loading…</span></li>
             <li><strong>NOW() live hai</strong> — ageing, SLA, status dates har baar page load / recalc par current local date (<code>NOW()</code>) se calculate hote hain, is liye excel ke purane cached values se ageing har roz barhti hai.</li>
             <li><strong>Local rows (add / import)</strong> — 26 auto formula columns khud calculate hoti hain; <code>A</code> index auto-number hota hai; <code>AT</code> / <code>BH</code> local rows me aap edit kar sakte hain. Base rows par formula cells edit nahi hoti.</li>
-            <li><strong>Dashboard</strong> tab - poori <code>all</code> sheet ka live dashboard: KPI cards (shipments, unique CNs, total amount, deposit, average, tracked), status donut, monthly trend (Shipments / Amount), top origins, destinations, ageing buckets, brands, couriers, status details table aur data completeness/fill rates. Dashboard par <strong>full filters</strong> (search all columns, status, origin, destination, pick month, year, TYPE, brand, ageing bucket, pick date range, amount range) lagte hain aur har KPI/chart/table filtered data par update hota hai. Local add/edit/delete bhi shamil hote hain.</li>
+            <li><strong>Dashboard</strong> tab - poori <code>all</code> sheet ka live dashboard: KPI cards (shipments, unique CNs, total amount, deposit, average, tracked), status donut, monthly trend (Shipments / Amount), <strong>INPROCESS COD DATA</strong> pivot table (Excel format: <code>Count of cn</code>, Row Labels = main station BB, Jan-2026..Dec-2026 months, in-process statuses AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, (blank), #N/A, Grand Total; default Year 2026, dashboard filters ke sath live update), top origins, destinations, ageing buckets, brands, couriers, status details table aur data completeness/fill rates. Dashboard par <strong>full filters</strong> (search all columns, status, origin, destination, pick month, year, TYPE, brand, ageing bucket, pick date range, amount range) lagte hain aur har KPI/chart/table filtered data par update hota hai. Local add/edit/delete bhi shamil hote hain.</li>
             <li><strong>Last Activity</strong> tab - master file ki <code>last activity</code> sheet alag view mein dikhati hai (source: <code>data/last_activity.js</code>).</li>
             <li>Data static files se load hota hai (GitHub Pages) - koi server ya login required nahi.</li>
           </ul>
@@ -628,11 +641,11 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=7"></script>
-  <script src="js/formulas.js?v=7"></script>
+  <script src="js/engine.js?v=8"></script>
+  <script src="js/formulas.js?v=8"></script>
   <script src="data/last_activity.js"></script>
   <script src="js/last_activity.js"></script>
-  <script src="js/app.js?v=7"></script>
-  <script src="js/dashboard.js?v=7"></script>
+  <script src="js/app.js?v=8"></script>
+  <script src="js/dashboard.js?v=8"></script>
 </body>
 </html>

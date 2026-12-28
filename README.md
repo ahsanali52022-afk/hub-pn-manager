@@ -35,6 +35,7 @@ GitHub Pages par host hone wali pure-client-side web app jo `master hub pn 10-oc
 - **Full Data Dashboard tab** — poori `all` sheet ka live dashboard (pure client-side SVG/CSS, koi external CDN nahi):
   - KPI cards: Total / Filtered Shipments, Unique CNs (+ tracking CNs), Total Amount, Deposit Received & Outstanding, Avg Amount / Row + max single, Tracked Shipments + DeliveryDate.
   - Status donut (top 9 + Other) with click/hover tooltips, monthly trend chart (Shipments / Amount toggle), top origins, top destinations, ageing buckets (live `NOW()`), top brands, top couriers, full status details table (shipments, share, amount, avg) with totals, aur Data Overview & Completeness (date ranges, year split, fill rates).
+  - **INPROCESS COD DATA pivot table** — workbook `hub pn data` sheet wale pivot format me: `Count of cn`, Row Labels = `main station` (Column BB), month columns `Jan-2026` … `Dec-2026` (Column R Pick Month), status columns `AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, (blank), #N/A` (Column P in-process statuses), aur `Grand Total`. Default pivot Year 2026 (Column S); dashboard filters apply hote hain aur Year / Month filter se pivot year aur month columns live adjust hote hain. Blank / `#N/A` main station rows pivot ki tarah hidden hain.
   - **Full filters**: search all columns + Status, Origin, Destination, Pick Month, Year, TYPE, Brand, Ageing bucket, Pick Date from/to, Amount min/max — har filter har KPI, chart aur table par apply hota hai; active filter chips removable hain aur "Clear filters" sab reset karta hai.
   - Local add / edit / delete aur reset dashboard par bhi reflect hote hain (IndexedDB data se live calculate hota hai).
 - **Last Activity tab** — master workbook ki `last activity` sheet alag view me (source: `data/last_activity.js`).
@@ -97,7 +98,7 @@ css/style.css                Styling (sticky table, dashboard cards/charts, moda
 js/engine.js                 Data engine: binary load, IndexedDB local store, filter/sort, bulk add/upsert, formula hooks
 js/formulas.js               Live Excel formula engine + lookup sheet loader (Sheet3, arival, ATEMPT, external caches)
 js/app.js                    UI wiring: table, search, filters, modals, import/export, mapping, formula read-only fields
-js/dashboard.js              Full Data Dashboard: aggregation, full filters, KPI cards, SVG charts, tables
+js/dashboard.js              Full Data Dashboard: aggregation, full filters, KPI cards, SVG charts, tables, INPROCESS COD pivot
 js/last_activity.js          Last Activity tab script
 vendor/xlsx.full.min.js      SheetJS CE 0.20.3 (Excel read/write, Apache-2.0)
 data/all.bin.gz              Processed "all" sheet dataset (~20.5 MB)

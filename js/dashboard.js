@@ -96,6 +96,28 @@
     return { y: Number(m[2]), mi, t: new Date(Number(m[2]), mi, 1).getTime() };
   }
 
+  /* INPROCESS COD DATA pivot (workbook \"hub pn data\" sheet: main station × Pick
+   * Month / status, Count of cn of in-process statuses, Year 2026 default). */
+  const PIVOT_DEFAULT_YEAR = "2026";
+  const PIVOT_STATUSES = ["AC", "AR", "DC", "DP", "FW", "IT", "NR", "PN", "RC", "RO", "SP", "", "#N/A"];
+  const PIVOT_STATUS_LABELS = PIVOT_STATUSES.map((s) => (s === "" ? "(blank)" : s));
+  const PIVOT_STATUS_SET = new Set(PIVOT_STATUSES);
+  const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
+
+  function resolvePivotYear(f) {
+    if (f && f.year) return String(f.year).trim();
+    if (f && f.month) {
+      const pm = parseMonth(f.month);
+      if (pm) return String(pm.y);
+    }
+    const fromY = f && f.from ? String(f.from).slice(0, 4) : "";
+    const toY = f && f.to ? String(f.to).slice(0, 4) : "";
+    if (fromY && toY && fromY === toY) return fromY;
+    if (fromY && !toY) return fromY;
+    if (!fromY && toY) return toY;
+    return PIVOT_DEFAULT_YEAR;
+  }
+
   function ageBucketIndex(ageRaw) {
     const age = Number(ageRaw);
     if (ageRaw === "" || !Number.isFinite(age) || age < 0) return -1;
@@ -209,7 +231,7 @@
   /* ============================================================
    * Aggregation over the dataset (base + locals, edits applied)
    * ============================================================ */
-  function computeData(engine, refs) {
+  function computeData(engine, refs, pivotYear) {
     const map = colMap(engine);
     const desc = (x) => {
       const c = map[x];
@@ -228,11 +250,22 @@
       status: desc("P"),
       pick: desc("Q"),
       pickMonth: desc("R"),
+      year: desc("S"),
       ageing: desc("T"),
       lastActivity: desc("V"),
       courier: desc("Z"),
       trackingCn: desc("BO"),
       delivery: desc("BS"),
+      hub: desc("BB"),
+    };
+    const pYear = String(pivotYear || PIVOT_DEFAULT_YEAR).trim() || PIVOT_DEFAULT_YEAR;
+    const pivotMonths = MONTH_NAMES.map((m) => m + "-" + pYear);
+    const pivotMonthIdx = new Map(pivotMonths.map((m, i) => [m, i]));
+    const pivotHubMap = new Map();
+    const pivotTotals = {
+      months: new Array(pivotMonths.length).fill(0),
+      statuses: new Array(PIVOT_STATUSES.length).fill(0),
+      total: 0,
     };
 
     const nBase = engine.nBase;
@@ -329,6 +362,40 @@
       const month = rv(D.pickMonth);
       if (month !== "") bump(monthMap, month, amt);
 
+      /* INPROCESS COD DATA pivot row: Count of cn for in-process statuses in
+       * the pivot year, grouped by main station. Blank / #N/A stations are
+       * hidden like the workbook pivot. */
+      if (cn.trim() !== "" && PIVOT_STATUS_SET.has(status)) {
+        const yRaw = rv(D.year);
+        if (String(yRaw == null ? "" : yRaw).trim() === pYear) {
+          const hub = rv(D.hub).trim();
+          if (hub !== "" && hub.toUpperCase() !== "#N/A") {
+            let hp = pivotHubMap.get(hub);
+            if (!hp) {
+              hp = {
+                label: hub,
+                total: 0,
+                months: new Array(pivotMonths.length).fill(0),
+                statuses: new Array(PIVOT_STATUSES.length).fill(0),
+              };
+              pivotHubMap.set(hub, hp);
+            }
+            hp.total++;
+            pivotTotals.total++;
+            const si = PIVOT_STATUS_IDX.get(status);
+            if (si !== undefined) {
+              hp.statuses[si]++;
+              pivotTotals.statuses[si]++;
+            }
+            const mi = pivotMonthIdx.get(month);
+            if (mi !== undefined) {
+              hp.months[mi]++;
+              pivotTotals.months[mi]++;
+            }
+          }
+        }
+      }
+
       const brand = rv(D.brand);
       if (D.brand && brand !== "") D.brand.fill++;
       bump(brandMap, brand, amt);
@@ -393,6 +460,15 @@
       }
       for (let li = 0; li < local.length; li++) processRow(true, li, undefined);
     }
+
+    const inprocessPivot = {
+      year: pYear,
+      months: pivotMonths,
+      statuses: PIVOT_STATUSES.slice(),
+      statusLabels: PIVOT_STATUS_LABELS.slice(),
+      hubs: Array.from(pivotHubMap.values()).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label)),
+      totals: pivotTotals,
+    };
 
     /* statuses (all, sorted desc by shipments) */
     const statuses = Array.from(statusMap.entries())
@@ -489,6 +565,7 @@
       couriers,
       ageBuckets,
       fillRates,
+      inprocessPivot,
       pickMin, pickMax, bookingMin, bookingMax, lastMin, lastMax,
     };
   }
@@ -883,6 +960,62 @@
     }).join("");
   }
 
+  function renderInprocessPivot(d) {
+    const host = $("dashPivotTable");
+    if (!host) return;
+    const p = d.inprocessPivot;
+    if (!p) return;
+    const months = p.months;
+    const statusLabels = p.statusLabels;
+    const nCols = 1 + months.length + statusLabels.length + 1;
+    const numCell = (n) => (n ? String(n) : "");
+    let html = `<thead>` +
+      `<tr class="pivot-group-row">` +
+        `<th class="pivot-left pivot-count">Count of cn</th>` +
+        `<th class="pivot-group" colspan="${months.length}">Column Labels</th>` +
+        `<th class="pivot-group" colspan="${statusLabels.length}">Column Labels</th>` +
+        `<th class="pivot-group pivot-gt-head"></th>` +
+      `</tr>` +
+      `<tr class="pivot-col-row">` +
+        `<th class="pivot-left">Row Labels</th>` +
+        months.map((m) => `<th>${esc(m)}</th>`).join("") +
+        statusLabels.map((m) => `<th>${esc(m)}</th>`).join("") +
+        `<th class="pivot-gt-head">Grand Total</th>` +
+      `</tr>` +
+    `</thead><tbody>`;
+    if (!p.hubs.length) {
+      html += `<tr><td class="pivot-empty muted" colspan="${nCols}">No in-process rows match the current dashboard filters.</td></tr>`;
+    } else {
+      for (const h of p.hubs) {
+        html += `<tr>` +
+          `<th scope="row" class="pivot-left">${esc(h.label)}</th>` +
+          h.months.map((n) => `<td class="num">${numCell(n)}</td>`).join("") +
+          h.statuses.map((n) => `<td class="num">${numCell(n)}</td>`).join("") +
+          `<td class="num pivot-gt">${esc(numCell(h.total))}</td>` +
+        `</tr>`;
+      }
+      const t = p.totals;
+      html += `<tr class="pivot-total-row">` +
+        `<th scope="row" class="pivot-left">Grand Total</th>` +
+        t.months.map((n) => `<td class="num">${numCell(n)}</td>`).join("") +
+        t.statuses.map((n) => `<td class="num">${numCell(n)}</td>`).join("") +
+        `<td class="num pivot-gt">${esc(String(t.total))}</td>` +
+      `</tr>`;
+    }
+    html += `</tbody>`;
+    host.innerHTML = html;
+
+    const note = $("dashPivotNote");
+    if (note) {
+      note.textContent = `Count of cn · Row Labels = Column BB main station · months = Column R Pick Month · ` +
+        `statuses = Column P in-process (AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, blank, #N/A) · ` +
+        `Year ${p.year}${p.year === PIVOT_DEFAULT_YEAR && !(filters.year || "").trim() ? " (default)" : ""} · ` +
+        `${fmtInt(p.hubs.length)} stations · dashboard filters applied`;
+    }
+    const badge = $("dashPivotBadge");
+    if (badge) badge.textContent = `${fmtInt(p.totals.total)} in-process CNs · ${p.year}`;
+  }
+
   function renderAll(engine, d, ms) {
     const stamp = new Date();
     const p = (x) => String(x).padStart(2, "0");
@@ -915,6 +1048,7 @@
     renderKpis(engine, d);
     renderStatusDonut(d);
     renderMonthlyChart(d, lastMetric);
+    renderInprocessPivot(d);
 
     renderBarList("dashOrigins", d.origins.top, {
       rank: true,
@@ -977,7 +1111,7 @@
         const map = colMap(engine);
         let refs = null;
         if (hasActiveDashFilters()) refs = buildFilteredRefs(engine, filters, map);
-        const data = computeData(engine, refs);
+        const data = computeData(engine, refs, resolvePivotYear(filters));
         const ms = performance.now() - t0;
         lastData = data;
         renderAll(engine, data, ms);
@@ -1010,5 +1144,8 @@
   }
 
   init();
-  window.HubDashboard = { show, refresh, computeData, buildFilteredRefs, getFilters: () => Object.assign({}, filters) };
+  window.HubDashboard = {
+    show, refresh, computeData, buildFilteredRefs, resolvePivotYear,
+    getFilters: () => Object.assign({}, filters),
+  };
 })();
