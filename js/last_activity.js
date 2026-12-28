@@ -3,7 +3,6 @@
 
   var data = window.HUB_LAST_ACTIVITY || { rows: [], columnNames: [], columns: [], sourceFile: "", sheet: "", generatedAt: "" };
   var rawRows = Array.isArray(data.rows) ? data.rows.slice() : [];
-  var filtered = rawRows.slice();
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -14,19 +13,15 @@
   }
 
   function normalizeRows() {
-    // Pivot-like sheet: first row may be a title, second a subheader, third actual headers.
-    // Prefer an exact "Row Labels" header row; otherwise fall back to a likely header row.
     var headerIdx = -1;
     for (var i = 0; i < rawRows.length; i++) {
-      var r = rawRows[i];
-      var a = String(r[0] == null ? "" : r[0]).toLowerCase().trim();
+      var a = String(rawRows[i][0] == null ? "" : rawRows[i][0]).toLowerCase().trim();
       if (a === "row labels") { headerIdx = i; break; }
     }
     if (headerIdx === -1) {
       for (var j = 0; j < rawRows.length; j++) {
-        var r2 = rawRows[j];
-        var a2 = String(r2[0] == null ? "" : r2[0]).toLowerCase().trim();
-        var b2 = String(r2[1] == null ? "" : r2[1]).toLowerCase().trim();
+        var a2 = String(rawRows[j][0] == null ? "" : rawRows[j][0]).toLowerCase().trim();
+        var b2 = String(rawRows[j][1] == null ? "" : rawRows[j][1]).toLowerCase().trim();
         if (a2 && b2 && j < 5 && (a2.includes("label") || b2.includes("day"))) { headerIdx = j; break; }
       }
     }
@@ -36,21 +31,24 @@
   function getModel() {
     var info = normalizeRows();
     var title = "";
+    var topHeader = ""; // e.g. Count of cn / Column Labels
     var headers = [];
     var body = [];
     if (info.headerIdx === -1) {
-      headers = data.columnNames && data.columnNames.length ? data.columnNames : ["Column A", "Column B"];
+      headers = data.columnNames && data.columnNames.length ? data.columnNames : ["Row Labels", "Value"];
       body = rawRows.slice();
     } else {
-      // title = rows before headerIdx
       for (var t = 0; t < info.headerIdx; t++) {
-        var tr = rawRows[t].filter(function (v) { return v != null && String(v).trim() !== ""; }).join(" — ");
-        if (tr) title += (title ? " | " : "") + tr;
+        var row = rawRows[t];
+        var a = row[0] == null ? "" : String(row[0]).trim();
+        var b = row[1] == null ? "" : String(row[1]).trim();
+        if (t === 0 && a) title = a;
+        else if (a || b) topHeader += (topHeader ? " | " : "") + [a, b].filter(Boolean).join(" — ");
       }
       headers = rawRows[info.headerIdx].map(function (v, i) { return v == null || v === "" ? ("Column " + (i + 1)) : String(v); });
       body = rawRows.slice(info.headerIdx + 1);
     }
-    return { title: title, headers: headers, body: body };
+    return { title: title, topHeader: topHeader, headers: headers, body: body };
   }
 
   var model = getModel();
@@ -64,13 +62,25 @@
     if (!bodyEl) return;
 
     if (meta) {
-      meta.textContent = model.body.length + " row(s) · " + (data.sourceFile || "") + (data.generatedAt ? " · generated " + data.generatedAt : "") + (model.title ? " · " + model.title : "");
+      meta.textContent = model.body.length + " row(s) · " + (data.sourceFile || "") + (data.generatedAt ? " · generated " + data.generatedAt : "");
     }
     if (showing) showing.textContent = "Showing " + filteredBody.length + " of " + model.body.length;
 
+    // Excel-like pivot header: title row + column labels row + field headers
     if (head) {
-      var h = "<tr><th>#</th>";
-      for (var i = 0; i < model.headers.length; i++) h += "<th>" + esc(model.headers[i]) + "</th>";
+      var h = "";
+      if (model.title) {
+        h += '<tr><th colspan="' + (model.headers.length + 1) + '" style="text-align:left;background:#f1f5f9;color:#0f172a;font-size:14px;font-weight:700;padding:10px 12px;">' + esc(model.title) + '</th></tr>';
+      }
+      if (model.topHeader) {
+        h += '<tr><th colspan="' + (model.headers.length + 1) + '" style="text-align:left;background:#f8fafc;color:#475569;font-size:12px;font-weight:600;padding:8px 12px;">' + esc(model.topHeader) + '</th></tr>';
+      }
+      h += "<tr>";
+      h += '<th style="width:56px;background:#eef2ff;color:#334155;">#</th>';
+      for (var i = 0; i < model.headers.length; i++) {
+        var align = i === 0 ? "left" : "right";
+        h += '<th style="text-align:' + align + ';background:#eef2ff;color:#334155;font-weight:700;">' + esc(model.headers[i]) + '</th>';
+      }
       h += "</tr>";
       head.innerHTML = h;
     }
@@ -83,12 +93,21 @@
     var html = "";
     for (var r = 0; r < filteredBody.length; r++) {
       var row = filteredBody[r];
-      var isTotal = String(row[0] == null ? "" : row[0]).toLowerCase().indexOf("grand total") !== -1;
-      html += "<tr" + (isTotal ? ' style="font-weight:700;background:#f8fafc;"' : "") + ">";
-      html += "<td>" + (r + 1) + "</td>";
+      var label = String(row[0] == null ? "" : row[0]);
+      var isTotal = label.toLowerCase().indexOf("grand total") !== -1;
+      var rowStyle = isTotal ? ' style="font-weight:800;background:#e2e8f0;color:#0f172a;"' : "";
+      html += "<tr" + rowStyle + ">";
+      html += '<td style="color:#64748b;' + (isTotal ? "font-weight:700;" : "") + '">' + (r + 1) + "</td>";
       for (var c = 0; c < model.headers.length; c++) {
         var val = row[c];
-        html += "<td>" + esc(val) + "</td>";
+        var align = c === 0 ? "left" : "right";
+        var cellStyle = "text-align:" + align + ";" + (c === 0 ? "font-weight:600;" : "font-variant-numeric:tabular-nums;");
+        var display = val;
+        if (c > 0 && val != null && String(val).trim() !== "" && !isNaN(Number(String(val).replace(/,/g, "")))) {
+          var n = Number(String(val).replace(/,/g, ""));
+          if (isFinite(n)) display = n.toLocaleString("en-PK");
+        }
+        html += "<td style=\"" + cellStyle + "\">" + esc(display) + "</td>";
       }
       html += "</tr>";
     }
