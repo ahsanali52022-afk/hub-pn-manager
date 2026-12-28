@@ -437,12 +437,14 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
 }
 .sheet-table thead tr.filter-row input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.14); }
 .sheet-table tbody td { background: #fff; color: #1e293b; }
+.sheet-table tbody tr[data-ref] td:not(.actions-td) { cursor: pointer; }
 .sheet-table tbody tr:nth-child(even) td { background: #fbfcfe; }
 .sheet-table tbody tr:hover td { background: #eef4ff; }
 .sheet-table tbody tr.row-local td { background: #f0fdf4; }
 .sheet-table tbody tr.row-local:hover td { background: #dcfce7; }
 .sheet-table tbody tr.row-edited td { background: #fffbeb; }
 .sheet-table tbody tr.row-edited:hover td { background: #fef3c7; }
+.sheet-table tbody tr[data-ref]:active td:not(.actions-td) { background: #dbeafe; }
 .sheet-table td.num, .sheet-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .sheet-table td.empty-val { color: #cbd5e1; }
 .sheet-table .row-actions { display: flex; gap: 4px; align-items: center; }
@@ -868,6 +870,29 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
 .pivot-drill-table tbody tr:hover td { background: #eff6ff; }
 .pivot-drill-foot-gap { flex: 1 1 auto; }
 .pivot-drill-foot { border-radius: 0 0 18px 18px; }
+.drill-edit-hint { background: #fef3c7; color: #92400e; border-color: #fde68a; font-weight: 600; }
+.pivot-drill-table th.drill-edit-h { background: #fef3c7; color: #92400e; }
+.drill-edit-mark { font-size: 10px; opacity: 0.85; }
+.pivot-drill-table td.drill-edit { cursor: pointer; background: #fffdf5; min-width: 96px; }
+.pivot-drill-table tbody tr:nth-child(even) td.drill-edit { background: #fefce8; }
+.pivot-drill-table tbody tr:hover td.drill-edit { background: #fef3c7; }
+.pivot-drill-table td.drill-edit:hover { box-shadow: inset 0 0 0 1px #f59e0b; }
+.pivot-drill-table td.drill-edit:empty::after { content: "click to edit"; color: #b45309; font-size: 10.5px; opacity: 0.7; }
+.pivot-drill-table td.drill-edit.drill-edited { background: #fde68a !important; font-weight: 600; }
+.pivot-drill-table td.drill-edit.drill-editing { padding: 2px 3px; box-shadow: inset 0 0 0 2px var(--primary); background: #fff !important; }
+.pivot-drill-table td.drill-edit.drill-saving { opacity: 0.65; }
+.drill-edit-input {
+  width: 100%;
+  min-width: 140px;
+  box-sizing: border-box;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 5px;
+  color: #0f172a;
+}
 
 /* overview facts & fill rates */
 .dash-fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-bottom: 12px; }

@@ -672,6 +672,23 @@
     }
   }
 
+  /* Called by other views (e.g. dashboard drill-down inline edit) after they
+   * mutate the engine, so the table, quick filters and dashboard stay in sync. */
+  function notifyDataChanged(opts) {
+    opts = opts || {};
+    if (engine.cols.length) {
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: !!opts.resetPage });
+    }
+    const dashView = document.getElementById("view-dashboard");
+    if (dashView && dashView.classList.contains("active") && window.HubDashboard) {
+      window.HubDashboard.refresh();
+    }
+  }
+
+  window.HubApp = { openRowModal, notifyDataChanged };
+
   async function resetAllLocal() {
     const s = engine.changeSummary();
     const total = s.added + s.edited + s.deleted;
@@ -1643,19 +1660,20 @@
       applyFilters({ resetPage: true });
     });
 
-    /* table row actions */
+    /* table row actions + click any table value to view / edit the full row */
     $("dataTbody").addEventListener("click", (e) => {
       const btn = e.target.closest("button[data-act]");
-      if (!btn) return;
-      const ref = Number(btn.dataset.ref);
-      if (btn.dataset.act === "edit") openRowModal(ref);
-      else if (btn.dataset.act === "del") handleDeleteRow(ref);
-    });
-    $("dataTbody").addEventListener("dblclick", (e) => {
-      if (e.target.closest("button")) return;
+      if (btn) {
+        const ref = Number(btn.dataset.ref);
+        if (btn.dataset.act === "edit") openRowModal(ref);
+        else if (btn.dataset.act === "del") handleDeleteRow(ref);
+        return;
+      }
+      if (e.target.closest("td.actions-td")) return;
       const tr = e.target.closest("tr[data-ref]");
       if (!tr) return;
-      openRowModal(Number(tr.dataset.ref));
+      const ref = Number(tr.dataset.ref);
+      if (!Number.isNaN(ref)) openRowModal(ref);
     });
 
     /* pagination */

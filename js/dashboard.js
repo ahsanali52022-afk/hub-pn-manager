@@ -108,6 +108,9 @@
   const PIVOT_DRILL_COLS = [
     { x: "B", label: "cn", cls: "" },
     { x: "P", label: "status", cls: "" },
+    { x: "AQ", label: "clarence", cls: "drill-edit-col", edit: true },
+    { x: "AR", label: "Remark a", cls: "drill-edit-col", edit: true },
+    { x: "AS", label: "clarence end", cls: "drill-edit-col", edit: true },
     { x: "Q", label: "Pick Date", cls: "" },
     { x: "R", label: "Pick Month", cls: "" },
     { x: "S", label: "Year", cls: "num" },
@@ -751,6 +754,7 @@
   let lastMetric = "count";
   let showToken = 0;
   let drill = null;
+  let drillEditing = null;
 
   function renderKpis(engine, d) {
     const cs = engine.changeSummary ? engine.changeSummary() : { added: 0, edited: 0, deleted: 0 };
@@ -1104,12 +1108,19 @@
     return out;
   }
 
+  function pivotCellEdited(engine, ref, c) {
+    if (ref >= engine.nBase) return false;
+    const ed = engine.edits && engine.edits.get(ref);
+    return !!(ed && Object.prototype.hasOwnProperty.call(ed, c));
+  }
+
   function renderPivotDrill() {
     if (!drill) return;
     const engine = window.hubpnEngine;
     if (!engine) return;
+    drillEditing = null;
     const map = colMap(engine);
-    const cols = PIVOT_DRILL_COLS.map((c) => ({ x: c.x, label: c.label, cls: c.cls, c: map[c.x] }));
+    const cols = PIVOT_DRILL_COLS.map((c) => ({ x: c.x, label: c.label, cls: c.cls, c: map[c.x], edit: !!c.edit }));
     const total = drill.refs.length;
     const pages = Math.max(1, Math.ceil(total / drill.pageSize));
     if (drill.page > pages) drill.page = pages;
@@ -1118,7 +1129,12 @@
     const end = Math.min(total, start + drill.pageSize);
 
     let html = `<thead><tr>` +
-      cols.map((c) => `<th class="${c.cls}">${esc(c.label)}</th>`).join("") +
+      cols.map((c) => {
+        const thCls = c.cls + (c.edit ? " drill-edit-h" : "");
+        const editTitle = c.edit ? ` title="Column ${esc(c.x)} — click any cell to edit"` : "";
+        const mark = c.edit ? ` <span class="drill-edit-mark" aria-hidden="true">✎</span>` : "";
+        return `<th class="${thCls}"${editTitle}>${esc(c.label)}${mark}</th>`;
+      }).join("") +
       `</tr></thead><tbody>`;
     if (!total) {
       html += `<tr><td colspan="${cols.length}" class="muted" style="text-align:center;padding:18px">No rows.</td></tr>`;
@@ -1128,6 +1144,11 @@
         html += `<tr>` + cols.map((c) => {
           let v = c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "";
           if (c.x === "K" && v !== "" && Number.isFinite(Number(v))) v = fmtInt(Number(v));
+          if (c.edit) {
+            const edCls = pivotCellEdited(engine, ref, c.c) ? " drill-edited" : "";
+            return `<td class="${c.cls} drill-edit${edCls}" data-edit-col="${c.c}" data-ref="${ref}" ` +
+              `title="Click to edit ${esc(c.label)}">${esc(v)}</td>`;
+          }
           return `<td class="${c.cls}">${esc(v)}</td>`;
         }).join("") + `</tr>`;
       }
@@ -1153,6 +1174,89 @@
     if (csvBtn) csvBtn.disabled = total === 0;
     const wrap = $("pivotDrillWrap");
     if (wrap) wrap.scrollTop = 0;
+  }
+
+  /* Inline editing for clarence (AQ), Remark a (AR), clarence end (AS) in drill-down. */
+  function drillEditColLabel(engine, col) {
+    const def = PIVOT_DRILL_COLS.find((c) => c.edit && colMap(engine)[c.x] === col);
+    return def ? def.label : (engine.cols[col] && engine.cols[col].header) || "value";
+  }
+
+  function cancelDrillEdit() {
+    const st = drillEditing;
+    if (!st) return;
+    drillEditing = null;
+    st.td.classList.remove("drill-editing");
+    st.td.textContent = st.original;
+  }
+
+  function beginDrillEdit(td) {
+    if (!drill || drillEditing) return;
+    const engine = window.hubpnEngine;
+    if (!engine) return;
+    const ref = Number(td.dataset.ref);
+    const col = Number(td.dataset.editCol);
+    if (!Number.isFinite(ref) || !Number.isFinite(col)) return;
+    const cur = pivotRowValue(engine, ref, col);
+    const label = drillEditColLabel(engine, col);
+    td.classList.add("drill-editing");
+    td.innerHTML = `<input type="text" class="drill-edit-input" value="${esc(cur)}" ` +
+      `aria-label="${esc(label)}" title="Enter = save · Esc = cancel" />`;
+    const input = td.firstElementChild;
+    if (!input) { td.classList.remove("drill-editing"); td.textContent = cur; return; }
+    const st = { td, ref, col, input, original: cur, label };
+    drillEditing = st;
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitDrillEdit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelDrillEdit();
+      }
+    });
+    input.addEventListener("blur", () => {
+      if (drillEditing === st) commitDrillEdit();
+    });
+    input.focus();
+    if (input.select) input.select();
+  }
+
+  async function commitDrillEdit() {
+    const st = drillEditing;
+    if (!st) return;
+    drillEditing = null;
+    const engine = window.hubpnEngine;
+    const td = st.td;
+    const val = st.input ? st.input.value : st.original;
+    if (!engine || val === st.original) {
+      td.classList.remove("drill-editing");
+      td.textContent = st.original;
+      return;
+    }
+    td.classList.add("drill-saving");
+    try {
+      const vals = engine.getRowValues(st.ref);
+      vals[st.col] = val;
+      const changed = await engine.updateRow(st.ref, vals);
+      td.classList.remove("drill-editing", "drill-saving");
+      td.textContent = val;
+      if (changed > 0) {
+        td.classList.toggle("drill-edited", pivotCellEdited(engine, st.ref, st.col));
+        if (window.HubApp && window.HubApp.notifyDataChanged) {
+          window.HubApp.notifyDataChanged({ resetPage: false });
+        } else {
+          refresh();
+        }
+        notify(`Saved ✓ ${st.label} updated`);
+      }
+    } catch (err) {
+      console.error(err);
+      td.classList.remove("drill-editing", "drill-saving");
+      td.textContent = st.original;
+      notify("Save fail ho gaya: " + (err && err.message ? err.message : String(err)));
+    }
   }
 
   function openPivotDrill(cell) {
@@ -1201,6 +1305,7 @@
     if (!modal || modal.hidden) return;
     modal.hidden = true;
     if (!document.querySelector(".modal-backdrop:not([hidden])")) document.body.style.overflow = "";
+    drillEditing = null;
     drill = null;
   }
 
@@ -1451,6 +1556,14 @@
     if (modal) {
       modal.addEventListener("click", (e) => {
         if (e.target === modal) closePivotDrill();
+      });
+    }
+    const drillTable = $("pivotDrillTable");
+    if (drillTable) {
+      drillTable.addEventListener("click", (e) => {
+        if (e.target.closest("input")) return;
+        const td = e.target.closest("td.drill-edit[data-edit-col]");
+        if (td) beginDrillEdit(td);
       });
     }
     [["pivotDrillClose", closePivotDrill], ["pivotDrillClose2", closePivotDrill],
