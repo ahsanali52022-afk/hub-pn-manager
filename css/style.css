@@ -560,6 +560,7 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
   max-height: calc(100vh - 48px);
 }
 .modal-lg { width: min(1120px, 100%); }
+.modal-xl { width: min(1360px, 100%); }
 @keyframes popIn { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
 .modal-head {
   display: flex;
@@ -851,6 +852,22 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
 .dash-pivot-table tr.pivot-total-row th, .dash-pivot-table tr.pivot-total-row td { position: sticky; bottom: 0; z-index: 3; background: #eef2ff; color: #1e1b4b; font-weight: 800; border-top: 2px solid #94a3b8; border-bottom: 0; }
 .dash-pivot-table tr.pivot-total-row th.pivot-left { left: 0; z-index: 5; background: #eef2ff; }
 .dash-pivot-table .pivot-empty { text-align: center; padding: 18px; background: #fff; }
+.dash-pivot-table .pivot-click { cursor: pointer; }
+.dash-pivot-table .pivot-click:hover { background: #dbeafe !important; color: #1e3a8a; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.dash-pivot-table tr.pivot-total-row .pivot-click:hover { background: #c7d2fe !important; }
+
+/* pivot drill-down modal */
+.pivot-drill-sub { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+.pivot-drill-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.pivot-drill-wrap { max-height: 58vh; min-height: 160px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.pivot-drill-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 12px; color: #1e293b; font-variant-numeric: tabular-nums; }
+.pivot-drill-table th, .pivot-drill-table td { padding: 6px 9px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; white-space: nowrap; text-align: left; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+.pivot-drill-table thead th { position: sticky; top: 0; z-index: 2; background: #e8f0fe; color: #1e3a8a; font-weight: 700; }
+.pivot-drill-table td.num, .pivot-drill-table th.num { text-align: right; }
+.pivot-drill-table tbody tr:nth-child(even) td { background: #f8fafc; }
+.pivot-drill-table tbody tr:hover td { background: #eff6ff; }
+.pivot-drill-foot-gap { flex: 1 1 auto; }
+.pivot-drill-foot { border-radius: 0 0 18px 18px; }
 
 /* overview facts & fill rates */
 .dash-fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-bottom: 12px; }

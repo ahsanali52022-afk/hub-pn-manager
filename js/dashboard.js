@@ -104,6 +104,25 @@
   const PIVOT_STATUS_SET = new Set(PIVOT_STATUSES);
   const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
 
+  /* Columns shown in the pivot drill-down modal (click a pivot value). */
+  const PIVOT_DRILL_COLS = [
+    { x: "B", label: "cn", cls: "" },
+    { x: "P", label: "status", cls: "" },
+    { x: "Q", label: "Pick Date", cls: "" },
+    { x: "R", label: "Pick Month", cls: "" },
+    { x: "S", label: "Year", cls: "num" },
+    { x: "BB", label: "main station", cls: "" },
+    { x: "W", label: "C. CITY", cls: "" },
+    { x: "F", label: "Origin", cls: "" },
+    { x: "G", label: "Destination", cls: "" },
+    { x: "H", label: "Consignee", cls: "" },
+    { x: "J", label: "Booking Date", cls: "" },
+    { x: "K", label: "Amount", cls: "num" },
+    { x: "T", label: "ageing", cls: "num" },
+    { x: "Z", label: "Courier", cls: "" },
+  ];
+  const PIVOT_DRILL_PAGE = 100;
+
   function resolvePivotYear(f) {
     if (f && f.year) return String(f.year).trim();
     if (f && f.month) {
@@ -728,8 +747,10 @@
    * Rendering
    * ============================================================ */
   let lastData = null;
+  let lastRefs = null;
   let lastMetric = "count";
   let showToken = 0;
+  let drill = null;
 
   function renderKpis(engine, d) {
     const cs = engine.changeSummary ? engine.changeSummary() : { added: 0, edited: 0, deleted: 0 };
@@ -968,7 +989,6 @@
     const months = p.months;
     const statusLabels = p.statusLabels;
     const nCols = 1 + months.length + statusLabels.length + 1;
-    const numCell = (n) => (n ? String(n) : "");
     let html = `<thead>` +
       `<tr class="pivot-group-row">` +
         `<th class="pivot-left pivot-count">Count of cn</th>` +
@@ -986,20 +1006,26 @@
     if (!p.hubs.length) {
       html += `<tr><td class="pivot-empty muted" colspan="${nCols}">No in-process rows match the current dashboard filters.</td></tr>`;
     } else {
+      const pcell = (n, attrs, extraCls) => {
+        const cls = "num" + (extraCls ? " " + extraCls : "");
+        if (!n) return `<td class="${cls}"></td>`;
+        return `<td class="${cls} pivot-click" data-pv-cell="1"${attrs} title="Click to view ${esc(String(n))} rows">${esc(String(n))}</td>`;
+      };
       for (const h of p.hubs) {
+        const hubAttr = ` data-pv-hub="${esc(h.label)}"`;
         html += `<tr>` +
-          `<th scope="row" class="pivot-left">${esc(h.label)}</th>` +
-          h.months.map((n) => `<td class="num">${numCell(n)}</td>`).join("") +
-          h.statuses.map((n) => `<td class="num">${numCell(n)}</td>`).join("") +
-          `<td class="num pivot-gt">${esc(numCell(h.total))}</td>` +
+          `<th scope="row" class="pivot-left pivot-click" data-pv-cell="1"${hubAttr} title="Click to view all rows of ${esc(h.label)}">${esc(h.label)}</th>` +
+          h.months.map((n, i) => pcell(n, `${hubAttr} data-pv-month="${esc(months[i])}"`, "")).join("") +
+          h.statuses.map((n, i) => pcell(n, `${hubAttr} data-pv-status="${esc(p.statuses[i])}"`, "")).join("") +
+          pcell(h.total, hubAttr, "pivot-gt") +
         `</tr>`;
       }
       const t = p.totals;
       html += `<tr class="pivot-total-row">` +
-        `<th scope="row" class="pivot-left">Grand Total</th>` +
-        t.months.map((n) => `<td class="num">${numCell(n)}</td>`).join("") +
-        t.statuses.map((n) => `<td class="num">${numCell(n)}</td>`).join("") +
-        `<td class="num pivot-gt">${esc(String(t.total))}</td>` +
+        `<th scope="row" class="pivot-left pivot-click" data-pv-cell="1" title="Click to view all in-process rows">Grand Total</th>` +
+        t.months.map((n, i) => pcell(n, `data-pv-month="${esc(months[i])}"`, "")).join("") +
+        t.statuses.map((n, i) => pcell(n, `data-pv-status="${esc(p.statuses[i])}"`, "")).join("") +
+        pcell(t.total, "", "pivot-gt") +
       `</tr>`;
     }
     html += `</tbody>`;
@@ -1010,10 +1036,207 @@
       note.textContent = `Count of cn · Row Labels = Column BB main station · months = Column R Pick Month · ` +
         `statuses = Column P in-process (AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, blank, #N/A) · ` +
         `Year ${p.year}${p.year === PIVOT_DEFAULT_YEAR && !(filters.year || "").trim() ? " (default)" : ""} · ` +
-        `${fmtInt(p.hubs.length)} stations · dashboard filters applied`;
+        `${fmtInt(p.hubs.length)} stations · kisi bhi value par click karein us ke rows dekhne ke liye · dashboard filters applied`;
     }
     const badge = $("dashPivotBadge");
     if (badge) badge.textContent = `${fmtInt(p.totals.total)} in-process CNs · ${p.year}`;
+  }
+
+  /* ============================================================
+   * Pivot drill-down (click a pivot value → show matching rows)
+   * ============================================================ */
+  function pivotRowValue(engine, ref, c) {
+    if (ref < engine.nBase) {
+      const ed = engine.edits && engine.edits.size ? engine.edits.get(ref) : undefined;
+      if (ed && Object.prototype.hasOwnProperty.call(ed, c)) {
+        const v = ed[c];
+        return v == null ? "" : String(v);
+      }
+      const col = engine.cols[c];
+      const v = col.dict[col.ids[ref]];
+      return v == null ? "" : String(v);
+    }
+    const rec = engine.local && engine.local[ref - engine.nBase];
+    const v = rec && rec.values ? rec.values[c] : "";
+    return v == null ? "" : String(v);
+  }
+
+  /* Refs behind one pivot cell using the same rules as computeData's pivot:
+   * Count of cn, in-process status, pivot Year, non-blank/non-#N/A main
+   * station, plus the optional hub / Pick Month / status for the clicked cell. */
+  function pivotCellRefs(engine, opts) {
+    const map = colMap(engine);
+    const cCn = map.B, cStatus = map.P, cHub = map.BB, cYear = map.S, cMonth = map.R;
+    const year = String(opts.year);
+    const hubWanted = opts.hub ? String(opts.hub) : "";
+    const monthWanted = opts.month ? String(opts.month) : "";
+    const statusWanted = opts.status != null ? String(opts.status) : null;
+    const out = [];
+    const match = (ref) => {
+      if (!PIVOT_STATUS_SET.has(pivotRowValue(engine, ref, cStatus))) return false;
+      if (statusWanted !== null && pivotRowValue(engine, ref, cStatus) !== statusWanted) return false;
+      if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
+      if (pivotRowValue(engine, ref, cYear).trim() !== year) return false;
+      if (monthWanted && pivotRowValue(engine, ref, cMonth).trim() !== monthWanted) return false;
+      const hub = pivotRowValue(engine, ref, cHub).trim();
+      if (hub === "" || hub.toUpperCase() === "#N/A") return false;
+      if (hubWanted && hub !== hubWanted) return false;
+      return true;
+    };
+    const refs = opts.refs;
+    if (refs) {
+      for (let k = 0; k < refs.length; k++) {
+        const ref = refs[k];
+        if (match(ref)) out.push(ref);
+      }
+      return out;
+    }
+    const deletedSet = engine.deleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i)) continue;
+      if (match(i)) out.push(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) {
+      const ref = engine.nBase + li;
+      if (match(ref)) out.push(ref);
+    }
+    return out;
+  }
+
+  function renderPivotDrill() {
+    if (!drill) return;
+    const engine = window.hubpnEngine;
+    if (!engine) return;
+    const map = colMap(engine);
+    const cols = PIVOT_DRILL_COLS.map((c) => ({ x: c.x, label: c.label, cls: c.cls, c: map[c.x] }));
+    const total = drill.refs.length;
+    const pages = Math.max(1, Math.ceil(total / drill.pageSize));
+    if (drill.page > pages) drill.page = pages;
+    if (drill.page < 1) drill.page = 1;
+    const start = (drill.page - 1) * drill.pageSize;
+    const end = Math.min(total, start + drill.pageSize);
+
+    let html = `<thead><tr>` +
+      cols.map((c) => `<th class="${c.cls}">${esc(c.label)}</th>`).join("") +
+      `</tr></thead><tbody>`;
+    if (!total) {
+      html += `<tr><td colspan="${cols.length}" class="muted" style="text-align:center;padding:18px">No rows.</td></tr>`;
+    } else {
+      for (let k = start; k < end; k++) {
+        const ref = drill.refs[k];
+        html += `<tr>` + cols.map((c) => {
+          let v = c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "";
+          if (c.x === "K" && v !== "" && Number.isFinite(Number(v))) v = fmtInt(Number(v));
+          return `<td class="${c.cls}">${esc(v)}</td>`;
+        }).join("") + `</tr>`;
+      }
+    }
+    html += `</tbody>`;
+    const table = $("pivotDrillTable");
+    if (table) table.innerHTML = html;
+
+    const countEl = $("pivotDrillCount");
+    if (countEl) countEl.textContent = fmtShipments(total);
+    const infoEl = $("pivotDrillInfo");
+    if (infoEl) {
+      infoEl.textContent = total
+        ? `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} · sheet order · dashboard filters applied`
+        : "No matching rows.";
+    }
+    const pageEl = $("pivotDrillPage");
+    if (pageEl) pageEl.textContent = `${fmtInt(drill.page)} / ${fmtInt(pages)}`;
+    const atFirst = drill.page <= 1, atLast = drill.page >= pages;
+    ["pivotDrillFirst", "pivotDrillPrev"].forEach((id) => { const b = $(id); if (b) b.disabled = atFirst; });
+    ["pivotDrillNext", "pivotDrillLast"].forEach((id) => { const b = $(id); if (b) b.disabled = atLast; });
+    const csvBtn = $("pivotDrillCsv");
+    if (csvBtn) csvBtn.disabled = total === 0;
+    const wrap = $("pivotDrillWrap");
+    if (wrap) wrap.scrollTop = 0;
+  }
+
+  function openPivotDrill(cell) {
+    const engine = window.hubpnEngine;
+    const modal = $("pivotDrillModal");
+    if (!engine || !lastData || !lastData.inprocessPivot || !modal) return;
+    const p = lastData.inprocessPivot;
+    const hub = cell.getAttribute("data-pv-hub") || "";
+    const month = cell.getAttribute("data-pv-month") || "";
+    const hasStatus = cell.hasAttribute("data-pv-status");
+    const status = hasStatus ? cell.getAttribute("data-pv-status") : null;
+    const refs = pivotCellRefs(engine, {
+      refs: lastRefs,
+      year: p.year,
+      hub,
+      month,
+      status,
+    });
+    const statusLabel = hasStatus ? (status === "" ? "(blank)" : status) : "";
+    const label = !hub && !month && !hasStatus
+      ? "All stations · Grand Total"
+      : [hub || "All stations", month, statusLabel].filter(Boolean).join(" · ");
+    const descParts = [];
+    if (hub) descParts.push(`Station: ${hub}`);
+    if (month) descParts.push(`Pick Month: ${month}`);
+    if (hasStatus) descParts.push(`Status: ${statusLabel}`);
+    if (!hub && !month && !hasStatus) descParts.push("All in-process rows");
+    drill = {
+      refs,
+      page: 1,
+      pageSize: PIVOT_DRILL_PAGE,
+      title: label,
+      desc: descParts.join(" · ") + ` · Year ${p.year}`,
+    };
+    const titleEl = $("pivotDrillTitle");
+    if (titleEl) titleEl.textContent = "INPROCESS COD DATA — " + label;
+    const subEl = $("pivotDrillSub");
+    if (subEl) subEl.textContent = `Count of cn · ${drill.desc} · Column BB main station / R Pick Month / P status`;
+    renderPivotDrill();
+    modal.hidden = false;
+    document.body.style.overflow = "hidden";
+  }
+
+  function closePivotDrill() {
+    const modal = $("pivotDrillModal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    if (!document.querySelector(".modal-backdrop:not([hidden])")) document.body.style.overflow = "";
+    drill = null;
+  }
+
+  function downloadPivotDrillCsv() {
+    if (!drill || !drill.refs.length) return;
+    const engine = window.hubpnEngine;
+    if (!engine) return;
+    const map = colMap(engine);
+    const cols = PIVOT_DRILL_COLS.map((c) => ({ label: c.label, c: map[c.x] }));
+    const csvCell = (v) => {
+      const s = v == null ? "" : String(v);
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const lines = [cols.map((c) => csvCell(c.label)).join(",")];
+    for (let k = 0; k < drill.refs.length; k++) {
+      const ref = drill.refs[k];
+      lines.push(cols.map((c) => csvCell(c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "")).join(","));
+    }
+    const slug = drill.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "rows";
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `inprocess-${slug}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function drillPage(delta) {
+    if (!drill) return;
+    const pages = Math.max(1, Math.ceil(drill.refs.length / drill.pageSize));
+    const target = delta === "first" ? 1 : delta === "last" ? pages : drill.page + delta;
+    drill.page = Math.max(1, Math.min(pages, target));
+    renderPivotDrill();
   }
 
   function renderAll(engine, d, ms) {
@@ -1113,6 +1336,7 @@
         if (hasActiveDashFilters()) refs = buildFilteredRefs(engine, filters, map);
         const data = computeData(engine, refs, resolvePivotYear(filters));
         const ms = performance.now() - t0;
+        lastRefs = refs;
         lastData = data;
         renderAll(engine, data, ms);
       } catch (err) {
@@ -1132,20 +1356,44 @@
     const view = $("view-dashboard");
     if (view) {
       view.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-dash-metric]");
-        if (!btn || !lastData) return;
-        lastMetric = btn.dataset.dashMetric === "amount" ? "amount" : "count";
-        view.querySelectorAll("[data-dash-metric]").forEach((b) => {
-          b.classList.toggle("active", b === btn);
-        });
-        renderMonthlyChart(lastData, lastMetric);
+        const metricBtn = e.target.closest("[data-dash-metric]");
+        if (metricBtn && lastData) {
+          lastMetric = metricBtn.dataset.dashMetric === "amount" ? "amount" : "count";
+          view.querySelectorAll("[data-dash-metric]").forEach((b) => {
+            b.classList.toggle("active", b === metricBtn);
+          });
+          renderMonthlyChart(lastData, lastMetric);
+          return;
+        }
+        const cell = e.target.closest("#dashPivotTable [data-pv-cell]");
+        if (cell) openPivotDrill(cell);
       });
     }
+
+    /* drill-down modal wiring */
+    const modal = $("pivotDrillModal");
+    if (modal) {
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closePivotDrill();
+      });
+    }
+    [["pivotDrillClose", closePivotDrill], ["pivotDrillClose2", closePivotDrill],
+     ["pivotDrillFirst", () => drillPage("first")], ["pivotDrillPrev", () => drillPage(-1)],
+     ["pivotDrillNext", () => drillPage(1)], ["pivotDrillLast", () => drillPage("last")],
+     ["pivotDrillCsv", downloadPivotDrillCsv]].forEach(([id, fn]) => {
+      const el = $(id);
+      if (el) el.addEventListener("click", fn);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && drill) closePivotDrill();
+    });
   }
 
   init();
   window.HubDashboard = {
     show, refresh, computeData, buildFilteredRefs, resolvePivotYear,
+    pivotCellRefs, openPivotDrill, closePivotDrill, renderPivotDrill, downloadPivotDrillCsv,
+    getDrill: () => drill,
     getFilters: () => Object.assign({}, filters),
   };
 })();
