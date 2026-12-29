@@ -274,16 +274,20 @@
   const S_C = 0, S_R = 1, S_S = 2, S_T = 3, S_U = 4, S_AB = 5, S_AC = 6, S_AD = 7, S_AE = 8,
     S_AF = 9, S_AG = 10, S_AH = 11, S_AI = 12, S_AJ = 13, S_AK = 14, S_AL = 15, S_AN = 16,
     S_AO = 17, S_AP = 18, S_BB = 19, S_BC = 20, S_BD = 21, S_BE = 22, S_BF = 23, S_BP = 24,
-    S_BQ = 25, S_AT = 26, S_BH = 27, NSLOTS = 28;
+    S_BQ = 25, S_AT = 26, S_BH = 27, S_D = 28, S_E = 29, NSLOTS = 30;
 
-  /* Full-row auto formulas: all base rows + all local rows except BP/BQ (masked on base, auto on local). */
+  /* Full-row auto formulas: all base rows + all local rows (BP/BQ/AT/BH are masked on base, auto on local). */
   const FULL_BASE_DEFS = [
-    ["C", S_C], ["R", S_R], ["S", S_S], ["T", S_T], ["U", S_U], ["AB", S_AB], ["AC", S_AC],
-    ["AD", S_AD], ["AE", S_AE], ["AF", S_AF], ["AG", S_AG], ["AH", S_AH], ["AI", S_AI],
-    ["AJ", S_AJ], ["AK", S_AK], ["AL", S_AL], ["AN", S_AN], ["AO", S_AO], ["AP", S_AP],
-    ["BB", S_BB], ["BC", S_BC], ["BD", S_BD], ["BE", S_BE], ["BF", S_BF],
+    ["C", S_C], ["D", S_D], ["E", S_E], ["R", S_R], ["S", S_S], ["T", S_T], ["U", S_U],
+    ["AB", S_AB], ["AC", S_AC], ["AD", S_AD], ["AE", S_AE], ["AF", S_AF], ["AG", S_AG],
+    ["AH", S_AH], ["AI", S_AI], ["AJ", S_AJ], ["AK", S_AK], ["AL", S_AL], ["AN", S_AN],
+    ["AO", S_AO], ["AP", S_AP], ["BB", S_BB], ["BC", S_BC], ["BD", S_BD], ["BE", S_BE],
+    ["BF", S_BF],
   ];
-  const AUTO_LOCAL_DEFS = FULL_BASE_DEFS.concat([["BP", S_BP], ["BQ", S_BQ]]);
+  /* New / imported local rows auto-calculate every formula column, including the sparse base ones. */
+  const AUTO_LOCAL_DEFS = FULL_BASE_DEFS.concat([
+    ["AT", S_AT], ["BH", S_BH], ["BP", S_BP], ["BQ", S_BQ],
+  ]);
   const SPARSE_BASE_DEFS = [
     ["AT", S_AT, "at"], ["BH", S_BH, "bh"], ["BP", S_BP, "bp"], ["BQ", S_BQ, "bq"],
   ];
@@ -300,6 +304,11 @@
   function evalRow(B, D, F, G, K, M, P, Q, V, W, X, AA, BO, BS, L, maps, now, res) {
     /* C = CONCAT(B, ",") */
     res[S_C] = isErr(B) ? B : (B || "") + ",";
+
+    /* D = RIGHT(B, 10), E = CONCAT(D, ",") — helper "new cn" columns derived from CN (B). */
+    const Dv = isErr(B) ? B : (B ? B.slice(-10) : (isErr(D) ? D : (D || "")));
+    res[S_D] = Dv;
+    res[S_E] = isErr(Dv) ? Dv : Dv + ",";
 
     /* R = TEXT(Q,"mmm-yyyy"), S = TEXT(Q,"yyyy"), T = DAYS(NOW(),Q) */
     const qs = parseSerial(Q);
@@ -499,8 +508,8 @@
   const HubFormulas = {
     URL_PREFIX: URL_PREFIX,
     S: {
-      C: S_C, R: S_R, S: S_S, T: S_T, U: S_U, AB: S_AB, AC: S_AC, AD: S_AD, AE: S_AE,
-      AF: S_AF, AG: S_AG, AH: S_AH, AI: S_AI, AJ: S_AJ, AK: S_AK, AL: S_AL, AN: S_AN,
+      C: S_C, D: S_D, E: S_E, R: S_R, S: S_S, T: S_T, U: S_U, AB: S_AB, AC: S_AC, AD: S_AD,
+      AE: S_AE, AF: S_AF, AG: S_AG, AH: S_AH, AI: S_AI, AJ: S_AJ, AK: S_AK, AL: S_AL, AN: S_AN,
       AO: S_AO, AP: S_AP, BB: S_BB, BC: S_BC, BD: S_BD, BE: S_BE, BF: S_BF, BP: S_BP,
       BQ: S_BQ, AT: S_AT, BH: S_BH,
     },
@@ -657,7 +666,7 @@
     /* ---------- cross-row lookup maps (D:D and BP:BP) ---------- */
 
     buildDataMaps(engine, info) {
-      const cD = info.c.sD, cBO = info.c.sBO, cBP = info.c.sBP;
+      const cB = info.c.sB, cD = info.c.sD, cBO = info.c.sBO, cBP = info.c.sBP;
       const colD = engine.cols[cD], colBO = engine.cols[cBO], colBP = engine.cols[cBP];
       const n = engine.nBase;
       const edits = engine.edits, deleted = engine.deleted;
@@ -687,12 +696,17 @@
       const local = engine.local;
       for (let li = 0; li < local.length; li++) {
         const vals = local[li].values;
-        const d = vals[cD] == null ? "" : vals[cD];
+        const b = vals[cB] == null ? "" : String(vals[cB]);
+        // local rows derive D from B (same formula as evalRow) and fall back BO -> B
+        let d = vals[cD] == null ? "" : String(vals[cD]);
+        if (isErr(b)) d = b;
+        else if (b !== "") d = b.slice(-10);
         if (d !== "") {
           const k = typedKey(d);
           if (k !== null && !Dmap.has(k)) Dmap.set(k, d);
         }
-        const bo = vals[cBO] == null ? "" : vals[cBO];
+        let bo = vals[cBO] == null ? "" : String(vals[cBO]);
+        if (bo === "") bo = b;
         const bp = isErr(bo) ? bo : bo.slice(-10);
         if (bp !== "") {
           const k = typedKey(bp);
@@ -727,21 +741,15 @@
 
     _readLocalInputs(info, vals) {
       const c = info.c;
+      const s = (cc) => (vals[cc] == null ? "" : String(vals[cc]));
+      const B = s(c.sB);
+      // D ("new cn") is derived from B when B is present; blank B keeps any stored D.
+      const D = isErr(B) ? B : (B !== "" ? B.slice(-10) : s(c.sD));
+      // BO (tracking CN) falls back to CN (B) for new/imported rows when left blank.
+      const BO = s(c.sBO) !== "" ? s(c.sBO) : B;
       return [
-        vals[c.sB] == null ? "" : String(vals[c.sB]),
-        vals[c.sD] == null ? "" : String(vals[c.sD]),
-        vals[c.sF] == null ? "" : String(vals[c.sF]),
-        vals[c.sG] == null ? "" : String(vals[c.sG]),
-        vals[c.sK] == null ? "" : String(vals[c.sK]),
-        vals[c.sM] == null ? "" : String(vals[c.sM]),
-        vals[c.sP] == null ? "" : String(vals[c.sP]),
-        vals[c.sQ] == null ? "" : String(vals[c.sQ]),
-        vals[c.sV] == null ? "" : String(vals[c.sV]),
-        vals[c.sW] == null ? "" : String(vals[c.sW]),
-        vals[c.sX] == null ? "" : String(vals[c.sX]),
-        vals[c.sAA] == null ? "" : String(vals[c.sAA]),
-        vals[c.sBO] == null ? "" : String(vals[c.sBO]),
-        vals[c.sBS] == null ? "" : String(vals[c.sBS]),
+        B, D, s(c.sF), s(c.sG), s(c.sK), s(c.sM), s(c.sP), s(c.sQ), s(c.sV), s(c.sW),
+        s(c.sX), s(c.sAA), BO, s(c.sBS),
       ];
     },
 
@@ -801,15 +809,20 @@
         }
       }
 
-      // local rows: all 26 auto columns; AT / BH stay user-entered
+      // local rows: every formula column auto-calculates (D/E, AT, BH, BP, BQ included)
+      const localChanged = [];
       for (let li = 0; li < local.length; li++) {
         const vals = local[li].values;
+        let rowChanged = false;
         const inputs = this._readLocalInputs(info, vals);
         this._evalInputs(inputs, maps, now, res);
         for (let k = 0; k < info.autoLocal.length; k++) {
           const d = info.autoLocal[k];
-          vals[d.c] = res[d.slot];
+          const nv = res[d.slot];
+          if (vals[d.c] !== nv) rowChanged = true;
+          vals[d.c] = nv;
         }
+        if (rowChanged) localChanged.push(li);
       }
 
       // swap in fresh formula columns
@@ -824,7 +837,7 @@
       }
       engine._tokCache.clear();
       const ms = ((typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()) - t0;
-      const stamp = { ms: Math.round(ms), now, nowDate };
+      const stamp = { ms: Math.round(ms), now, nowDate, localChanged };
       engine._formulaLastRecalc = stamp;
       return stamp;
     },
@@ -953,10 +966,14 @@
         tBF.col.ids[i] = internInPlace(tBF.col, tBF.map, bf);
       }
 
+      const cB = info.c.sB;
       for (let li = 0; li < local.length; li++) {
         const vals = local[li].values;
-        const d = vals[cD] == null ? "" : String(vals[cD]);
-        const bo = vals[cBO] == null ? "" : String(vals[cBO]);
+        const b = vals[cB] == null ? "" : String(vals[cB]);
+        let d = vals[cD] == null ? "" : String(vals[cD]);
+        if (!d) d = isErr(b) ? b : b.slice(-10);
+        let bo = vals[cBO] == null ? "" : String(vals[cBO]);
+        if (bo === "") bo = b;
         const bp = isErr(bo) ? bo : bo.slice(-10);
         const bc = lk(maps.d, bp);
         const bd = lk(maps.bp, d);

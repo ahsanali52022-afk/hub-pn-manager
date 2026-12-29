@@ -76,8 +76,8 @@
   const IDX = {};
   const state = {
     search: "",
-    quick: { status: "", origin: "", destination: "", month: "", year: "", type: "" },
-    colFilters: {},
+    quick: { status: [], origin: [], destination: [], month: [], year: [], type: [] },
+    colFilters: {}, // column index -> array of selected values (multi-select)
     sort: null,
     page: 1,
     pageSize: 50,
@@ -85,6 +85,27 @@
     visibleCols: [],
     refs: [],
   };
+
+  function normVals(v) {
+    if (Array.isArray(v)) {
+      const out = [];
+      for (let i = 0; i < v.length; i++) {
+        const s = v[i] == null ? "" : String(v[i]);
+        if (out.indexOf(s) === -1) out.push(s);
+      }
+      return out;
+    }
+    if (v == null) return [];
+    const s = String(v);
+    return s === "" ? [] : [s];
+  }
+  function hasColFilter(c) {
+    return normVals(state.colFilters[c]).length > 0;
+  }
+  function anyColFilters() {
+    for (const k in state.colFilters) if (hasColFilter(k)) return true;
+    return false;
+  }
 
   let toastTimer = null;
   function toast(msg) {
@@ -105,9 +126,8 @@
   }
   function hasActiveFilters() {
     if (state.search.trim()) return true;
-    for (const def of QUICK_DEFS) if (state.quick[def.key]) return true;
-    for (const k in state.colFilters) if (String(state.colFilters[k] || "").trim()) return true;
-    return false;
+    for (const def of QUICK_DEFS) if (normVals(state.quick[def.key]).length > 0) return true;
+    return anyColFilters();
   }
 
   /* Fast row reader — avoids per-cell Map lookups. Returns `out` (array of strings). */
@@ -152,6 +172,7 @@
    * ============================================================ */
   function renderHead() {
     const cols = state.visibleCols;
+    if (window.HubMultiSelect) window.HubMultiSelect.closeOpen();
     const cg = $("dataColgroup");
     let cgHtml = `<col style="width:${ACTION_W}px" />`;
     for (let i = 0; i < cols.length; i++) cgHtml += `<col style="width:${colWidth(cols[i])}px" />`;
@@ -182,22 +203,89 @@
 
     let h2 = "";
     if (state.showColFilters) {
-      const anyColFilter = Object.keys(state.colFilters).some((k) => String(state.colFilters[k] || "").trim());
+      const anyColFilter = anyColFilters();
       h2 = `<tr class="filter-row"><th class="actions-th">` +
-        (anyColFilter ? `<button type="button" class="icon-btn" id="clrColFilters" title="Clear column filters">Clear</button>` : "") +
+        `<button type="button" class="icon-btn" id="clrColFilters" title="Clear column filters"${anyColFilter ? "" : " hidden"}>Clear</button>` +
         `</th>`;
       for (let i = 0; i < cols.length; i++) {
         const c = cols[i];
         const sticky = i === 0;
         const style = sticky ? ` style="left:${ACTION_W}px"` : "";
-        const val = state.colFilters[c] || "";
         h2 += `<th class="${sticky ? "sticky-col" : ""}" data-col="${c}"${style}>` +
-          `<input type="text" data-col="${c}" value="${escAttr(val)}" placeholder="Filter…" aria-label="Filter ${escAttr(engine.cols[c].header || "")}" />` +
+          `<div class="ms ms-header" data-head-ms="${c}"></div>` +
           `</th>`;
       }
       h2 += "</tr>";
     }
     $("dataThead").innerHTML = h1 + h2;
+    if (state.showColFilters) initHeadFilterWidgets();
+  }
+
+  /* Multi-select dropdown filters in the table header row (all columns). */
+  function columnHasBlank(c) {
+    const col = engine.cols[c];
+    if (!col) return false;
+    if (col.ids && typeof col.ids.includes === "function" && col.ids.includes(0)) return true;
+    for (let i = 0; i < engine.local.length; i++) {
+      const v = engine.local[i].values[c];
+      if (v == null || String(v) === "") return true;
+    }
+    if (engine.edits.size) {
+      for (const [ri, ed] of engine.edits) {
+        if (engine.deleted.has(ri)) continue;
+        if (!Object.prototype.hasOwnProperty.call(ed, c)) continue;
+        if (ed[c] == null || String(ed[c]) === "") return true;
+      }
+    }
+    return false;
+  }
+  function columnFilterOptions(c) {
+    const out = [];
+    let vals = [];
+    try { vals = engine.uniqueFilterValues(c, "raw") || []; } catch (e) { vals = []; }
+    if (vals.length <= 4000) {
+      vals = vals.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+    }
+    if (columnHasBlank(c)) out.push({ value: "", label: "(blank)" });
+    for (let i = 0; i < vals.length; i++) out.push({ value: vals[i], label: vals[i] });
+    return out;
+  }
+  function updateColFilterClearBtn() {
+    const btn = $("clrColFilters");
+    if (btn) btn.hidden = !anyColFilters();
+  }
+  let tableFilterTimer = null;
+  function scheduleTableApply(delay) {
+    clearTimeout(tableFilterTimer);
+    tableFilterTimer = setTimeout(() => applyFilters({ resetPage: true }), delay == null ? 160 : delay);
+  }
+  function initHeadFilterWidgets() {
+    if (!window.HubMultiSelect) return;
+    const hosts = document.querySelectorAll("#dataThead tr.filter-row [data-head-ms]");
+    for (let i = 0; i < hosts.length; i++) {
+      const host = hosts[i];
+      const c = Number(host.dataset.headMs);
+      if (!Number.isFinite(c) || !engine.cols[c]) continue;
+      const col = engine.cols[c];
+      const name = `${colX(c)} · ${col.header || "(blank)"}`;
+      window.HubMultiSelect.create(host, {
+        id: "head:" + c,
+        allLabel: "All",
+        title: "Filter by " + name + " (multi-select)",
+        plainSelected: true,
+        hideCount: true,
+        fixedPanel: true,
+        labelOf: (v) => (v === "" ? "(blank)" : String(v)),
+        getSelected: () => normVals(state.colFilters[c]),
+        setSelected: (arr) => {
+          if (arr.length) state.colFilters[c] = arr;
+          else delete state.colFilters[c];
+          updateColFilterClearBtn();
+          scheduleTableApply(160);
+        },
+        getOptions: () => columnFilterOptions(c),
+      });
+    }
   }
 
   function renderBody() {
@@ -283,15 +371,23 @@
     const chips = [];
     const q = state.search.trim();
     if (q) chips.push({ kind: "search", key: "", text: `Search: “${q}”`, title: `Search: ${q}` });
+    const summary = (labels) => {
+      if (labels.length <= 2) return labels.join(", ");
+      return labels.slice(0, 2).join(", ") + " +" + (labels.length - 2);
+    };
     for (const def of QUICK_DEFS) {
-      const v = state.quick[def.key];
-      if (v) chips.push({ kind: "quick", key: def.key, text: `${def.label}: ${v}`, title: `${def.label}: ${v}` });
+      const vals = normVals(state.quick[def.key]);
+      if (!vals.length) continue;
+      const labels = vals.map((v) => (v === "" ? "(blank)" : v));
+      const text = `${def.label}: ${summary(labels)}`;
+      chips.push({ kind: "quick", key: def.key, text, title: `${def.label}: ${labels.join(", ")}` });
     }
     const keys = Object.keys(state.colFilters).map(Number).sort((a, b) => a - b);
     for (const c of keys) {
-      const text = String(state.colFilters[c] || "").trim();
-      if (!text) continue;
-      const label = `${colX(c)} · ${engine.cols[c].header || "(blank)"}: ${text}`;
+      const vals = normVals(state.colFilters[c]);
+      if (!vals.length) continue;
+      const labels = vals.map((v) => (v === "" ? "(blank)" : v));
+      const label = `${colX(c)} · ${engine.cols[c].header || "(blank)"}: ${summary(labels)}`;
       chips.push({ kind: "col", key: String(c), text: label, title: label });
     }
     const host = $("activeFilters");
@@ -363,16 +459,16 @@
   function filterParams() {
     const quick = [];
     for (const def of QUICK_DEFS) {
-      const v = state.quick[def.key];
+      const vals = normVals(state.quick[def.key]);
       const c = IDX[def.field];
-      if (v && c >= 0) quick.push({ c, value: v });
+      if (vals.length && c >= 0) quick.push({ c, values: vals });
     }
-    const cols = [];
+    const colFilters = [];
     for (const k of Object.keys(state.colFilters)) {
-      const text = state.colFilters[k];
-      if (text && String(text).trim()) cols.push({ c: Number(k), text: String(text) });
+      const vals = normVals(state.colFilters[k]);
+      if (vals.length) colFilters.push({ c: Number(k), values: vals });
     }
-    return { search: state.search, quick, cols, sort: state.sort };
+    return { search: state.search, quick: quick.concat(colFilters), sort: state.sort };
   }
 
   function applyFilters(opts) {
@@ -382,31 +478,61 @@
     renderBody();
     renderChips();
     renderFooterMeta();
+    updateColFilterClearBtn();
   }
 
   /* ============================================================
-   * Quick dropdowns
+   * Quick filters (multi-select dropdowns)
    * ============================================================ */
+  const quickWidgets = {};
+
+  function quickOptionsFor(def) {
+    const c = IDX[def.field];
+    if (c === undefined || c < 0) return [];
+    const out = [];
+    let vals = [];
+    try { vals = engine.uniqueFilterValues(c, "raw") || []; } catch (e) { vals = []; }
+    const alpha = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+    if (def.sort === "month") {
+      vals = vals.slice().sort((a, b) => HubEngineUtil.monthSortKey(b) - HubEngineUtil.monthSortKey(a) || a.localeCompare(b));
+    } else if (def.sort === "year") {
+      vals = vals.slice().sort((a, b) => (Number(b) - Number(a)) || String(b).localeCompare(String(a)));
+    } else if (vals.length <= 4000) {
+      vals = vals.slice().sort(alpha);
+    }
+    if (columnHasBlank(c)) out.push({ value: "", label: "(blank)" });
+    for (let i = 0; i < vals.length; i++) out.push({ value: vals[i], label: vals[i] });
+    return out;
+  }
+
+  function buildQuickWidgets() {
+    if (!window.HubMultiSelect) return;
+    for (const def of QUICK_DEFS) {
+      if (quickWidgets[def.key]) continue;
+      const host = $(def.sel);
+      if (!host) continue;
+      quickWidgets[def.key] = window.HubMultiSelect.create(host, {
+        id: "table-quick:" + def.key,
+        allLabel: def.allLabel,
+        shortLabel: def.label,
+        title: "Filter by " + def.label + " (multi-select)",
+        getSelected: () => normVals(state.quick[def.key]),
+        setSelected: (arr) => {
+          state.quick[def.key] = arr;
+          scheduleTableApply(160);
+        },
+        getOptions: () => quickOptionsFor(def),
+        labelOf: (v) => (v === "" ? "(blank)" : String(v)),
+      });
+    }
+  }
+
   function refreshQuickSelects() {
     if (!engine.cols.length) return;
+    buildQuickWidgets();
     for (const def of QUICK_DEFS) {
-      const sel = $(def.sel);
-      const c = IDX[def.field];
-      if (!sel || c < 0) continue;
-      const vals = engine.uniqueFilterValues(c);
-      if (def.sort === "month") {
-        vals.sort((a, b) => HubEngineUtil.monthSortKey(b) - HubEngineUtil.monthSortKey(a) || a.localeCompare(b));
-      } else if (def.sort === "year") {
-        vals.sort((a, b) => (Number(b) - Number(a)) || String(b).localeCompare(String(a)));
-      }
-      const cur = state.quick[def.key];
-      sel.innerHTML = `<option value="">${esc(def.allLabel)}</option>` +
-        vals.map((v) => `<option value="${escAttr(v)}">${esc(v)}</option>`).join("");
-      if (cur && vals.indexOf(cur) !== -1) sel.value = cur;
-      else {
-        sel.value = "";
-        state.quick[def.key] = "";
-      }
+      const w = quickWidgets[def.key];
+      if (w) w.sync();
     }
   }
 
@@ -415,9 +541,9 @@
     $("globalSearch").value = "";
     $("searchClear").hidden = true;
     for (const def of QUICK_DEFS) {
-      state.quick[def.key] = "";
-      const sel = $(def.sel);
-      if (sel) sel.value = "";
+      state.quick[def.key] = [];
+      const w = quickWidgets[def.key];
+      if (w) w.sync();
     }
     state.colFilters = {};
     renderHead();
@@ -542,7 +668,7 @@
       } else {
         baseValues = values.slice();
         title = "Edit Local Row";
-        hint = "Ye local row (add / import ki hui) edit ho rahi hai. Save karne par change is browser me save rahega. ƒ formula columns auto calculate hote hain; AT/BH jaise sparse columns aap edit kar sakte hain.";
+        hint = "Ye local row (add / import ki hui) edit ho rahi hai. Save karne par change is browser me save rahega. Tamam ƒ formula columns (D, E, AT, BH, BP, BQ bhi) input change karne par auto calculate ho kar save hote hain.";
       }
     }
     rowBaseValues = baseValues;
@@ -1597,15 +1723,7 @@
       $("globalSearch").focus();
     });
 
-    /* quick dropdown filters */
-    for (const def of QUICK_DEFS) {
-      const sel = $(def.sel);
-      sel.addEventListener("change", () => {
-        state.quick[def.key] = sel.value;
-        applyFilters({ resetPage: true });
-      });
-    }
-
+    /* quick multi-select filters are wired by refreshQuickSelects() / buildQuickWidgets() */
     $("clearFiltersBtn").addEventListener("click", clearAllFilters);
 
     $("toggleColFiltersBtn").addEventListener("click", () => {
@@ -1625,30 +1743,18 @@
         $("searchClear").hidden = true;
       } else if (kind === "quick") {
         const key = btn.dataset.key;
-        state.quick[key] = "";
-        const def = QUICK_DEFS.find((d) => d.key === key);
-        if (def) $(def.sel).value = "";
+        state.quick[key] = [];
+        const w = quickWidgets[key];
+        if (w) w.sync();
       } else if (kind === "col") {
         const c = Number(btn.dataset.key);
         delete state.colFilters[c];
-        const inp = document.querySelector(`#dataThead tr.filter-row input[data-col="${c}"]`);
-        if (inp) inp.value = "";
+        renderHead();
       }
       applyFilters({ resetPage: true });
     });
 
-    /* column filters (delegated on thead) */
-    let colFilterTimer = null;
-    $("dataThead").addEventListener("input", (e) => {
-      const inp = e.target.closest("tr.filter-row input[data-col]");
-      if (!inp) return;
-      const c = Number(inp.dataset.col);
-      const v = inp.value;
-      if (v.trim()) state.colFilters[c] = v;
-      else delete state.colFilters[c];
-      clearTimeout(colFilterTimer);
-      colFilterTimer = setTimeout(() => applyFilters({ resetPage: true }), 300);
-    });
+    /* column filters (delegated on thead) — header multi-select widgets are wired in initHeadFilterWidgets() */
     $("dataThead").addEventListener("click", (e) => {
       const t = e.target;
       if (t.closest("tr.filter-row")) {
