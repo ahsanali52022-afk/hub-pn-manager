@@ -11,7 +11,7 @@ Aap ke add / edit / delete personal changes pehle browser ki IndexedDB me save h
    - GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token.
    - Repository access: **Only select repositories** → `ahsanali52022-afk/hub-pn-manager`.
    - Permissions → Repository permissions → **Contents: Read and write**.
-3. **Publish to Live Site** dabayein. App GitHub Contents API se `data/published.json` read kar ke aap ke changes merge karta hai (naye local edits remote cells ko override karte hain, deletes union hote hain, added rows append hoti hain) aur `main` branch par commit karta hai. Conflict (409) par ek dafa automatically retry hota hai.
+3. **Publish to Live Site** dabayein. App GitHub Contents API se `data/published.json` read kar ke aap ke changes merge karta hai (naye local edits remote cells ko override karte hain, deletes union hote hain, added rows append hoti hain) aur `main` branch par commit karta hai. Conflict (409 / non-fast-forward) par ek dafa automatically retry hota hai. Network hiccup par requests 3 dafa retry hoti hain; agar PUT upload phir bhi fail ho to app automatically alternate GitHub Git Data API route (POST/PATCH) se commit karta hai.
 4. Commit ke baad app raw.githubusercontent.com par naya `publishedAt` aane tak wait karta hai, phir aap ke personal local changes clear kar ke page reload karta hai — naya overlay sab visitors ko dikhne lagta hai.
 
 Notes:

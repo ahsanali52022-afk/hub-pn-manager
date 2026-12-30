@@ -240,13 +240,42 @@
     return "GitHub error (" + status + "): " + msg;
   }
 
+  /* Fetch with short retries for flaky connections / proxies. Network failures
+   * are tagged HubNetworkError so callers can try the alternate Git Data route. */
+  async function requestGitHub(url, init, label, onProgress, pct) {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await fetch(url, init);
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          if (onProgress) onProgress((label || "GitHub request") + " — network retry " + (attempt + 1) + "/2…", pct);
+          await sleep(450 * (attempt + 1));
+        }
+      }
+    }
+    const e = new Error(label + " network fail: " + (lastErr && lastErr.message ? lastErr.message : String(lastErr)));
+    e.name = "HubNetworkError";
+    e.cause = lastErr;
+    throw e;
+  }
+
   async function readRemotePatch(token, onProgress) {
     if (onProgress) onProgress("GitHub se current published.json check ho raha hai…", 10);
-    const res = await fetch(API_URL + "?ref=" + encodeURIComponent(BRANCH) + "&t=" + Date.now(), {
-      method: "GET",
-      headers: githubHeaders(token, false),
-      cache: "no-store",
-    });
+    let res;
+    try {
+      res = await requestGitHub(API_URL + "?ref=" + encodeURIComponent(BRANCH) + "&t=" + Date.now(), {
+        method: "GET",
+        headers: githubHeaders(token, false),
+        cache: "no-store",
+      }, "published.json check", onProgress, 10);
+    } catch (err) {
+      if (err && err.name === "HubNetworkError") {
+        throw new Error("Network error — GitHub tak nahi pohanch saka (published.json check). Internet / proxy / adblock check karein ya doosra browser/network try karein. (" + err.message + ")");
+      }
+      throw err;
+    }
     if (res.status === 404) return { sha: null, remote: null };
     let json = null;
     try { json = await res.json(); } catch (e) { json = null; }
@@ -260,8 +289,10 @@
       text = base64ToUtf8(json.content);
     } else if (json && json.size > 0) {
       // Contents API omits content for files > 1 MB — read raw branch copy instead.
-      const rawRes = await fetch(RAW_URL + "?t=" + Date.now(), { cache: "no-store" });
-      if (rawRes.ok) text = await rawRes.text();
+      try {
+        const rawRes = await requestGitHub(RAW_URL + "?t=" + Date.now(), { cache: "no-store" }, "published.json read", onProgress, 20);
+        if (rawRes.ok) text = await rawRes.text();
+      } catch (e) { /* remote stays null; publish continues with local patch */ }
     }
     let remote = null;
     if (text && text.trim()) {
@@ -278,15 +309,86 @@
       branch: BRANCH,
     };
     if (sha) payload.sha = sha;
-    const res = await fetch(API_URL, {
+    const res = await requestGitHub(API_URL, {
       method: "PUT",
       headers: githubHeaders(token, true),
       body: JSON.stringify(payload),
       cache: "no-store",
-    });
+    }, "commit upload", onProgress, 55);
     let json = null;
     try { json = await res.json(); } catch (e) { json = null; }
     return { res, json };
+  }
+
+  /* Alternate route when PUT contents API is blocked by browser/network/proxy:
+   * Git Data API uses POST/PATCH (blob → tree → commit → ref update). */
+  async function putPublishedViaGitData(token, merged, commitMessage, onProgress) {
+    const base = "https://api.github.com/repos/" + REPO + "/git";
+    const headers = githubHeaders(token, true);
+    const parseJson = async (res) => { try { return await res.json(); } catch (e) { return null; } };
+
+    const getJson = async (url, label, pct) => {
+      const res = await requestGitHub(url, { method: "GET", headers: githubHeaders(token, false), cache: "no-store" }, label, onProgress, pct);
+      const json = await parseJson(res);
+      if (!res.ok) throw new Error(explainGitHubError(res.status, apiErrorMessage(json, res.status)));
+      return json;
+    };
+    const post = async (path, payload, label, pct) => {
+      const res = await requestGitHub(base + path, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        cache: "no-store",
+      }, label, onProgress, pct);
+      const json = await parseJson(res);
+      return { res, json };
+    };
+
+    if (onProgress) onProgress("Alternate GitHub route — branch head read ho raha hai…", 57);
+    const refJson = await getJson(base + "/ref/heads/" + encodeURIComponent(BRANCH), "branch read", 57);
+    const parentSha = refJson && refJson.object && refJson.object.sha;
+    if (!parentSha) throw new Error("GitHub branch head sha nahi mila.");
+    const commitJson = await getJson(base + "/commits/" + parentSha, "base commit read", 60);
+    const baseTree = commitJson && commitJson.tree && commitJson.tree.sha;
+    if (!baseTree) throw new Error("GitHub base tree sha nahi mila.");
+
+    if (onProgress) onProgress("Alternate GitHub route — file upload ho raha hai…", 62);
+    const blob = await post("/blobs", { content: utf8ToBase64(JSON.stringify(merged)), encoding: "base64" }, "blob upload", 62);
+    if (!blob.res.ok) return { res: blob.res, json: blob.json };
+    const blobSha = blob.json && blob.json.sha;
+    if (!blobSha) throw new Error("GitHub blob sha nahi mila.");
+
+    if (onProgress) onProgress("Alternate GitHub route — tree ban raha hai…", 65);
+    const tree = await post("/trees", {
+      base_tree: baseTree,
+      tree: [{ path: FILE_PATH, mode: "100644", type: "blob", sha: blobSha }],
+    }, "tree create", 65);
+    if (!tree.res.ok) return { res: tree.res, json: tree.json };
+    const treeSha = tree.json && tree.json.sha;
+    if (!treeSha) throw new Error("GitHub tree sha nahi mila.");
+
+    if (onProgress) onProgress("Alternate GitHub route — commit ban raha hai…", 67);
+    const commit = await post("/commits", {
+      message: commitMessage,
+      tree: treeSha,
+      parents: [parentSha],
+    }, "commit create", 67);
+    if (!commit.res.ok) return { res: commit.res, json: commit.json };
+    const newSha = commit.json && commit.json.sha;
+    if (!newSha) throw new Error("GitHub commit sha nahi mila.");
+
+    if (onProgress) onProgress("Alternate GitHub route — branch update ho rahi hai…", 69);
+    const patchRes = await requestGitHub(base + "/refs/heads/" + encodeURIComponent(BRANCH), {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ sha: newSha, force: false }),
+      cache: "no-store",
+    }, "branch update", onProgress, 69);
+    const patchJson = await parseJson(patchRes);
+    return {
+      res: patchRes,
+      json: patchRes.ok ? { commit: { sha: newSha }, ref: patchJson } : patchJson,
+    };
   }
 
   async function publish(opts) {
@@ -309,31 +411,45 @@
       const { sha, remote } = await readRemotePatch(token, onProgress);
       onProgress("Local changes merge ho rahe hain…", 40);
       const merged = mergePatches(remote, localPatch);
+      let put;
       try {
-        const { res, json } = await putPublished(token, merged, sha, commitMessage, onProgress);
-        if (res.ok) {
-          onProgress("Commit ho gaya ✓", 70);
-          return {
-            commitSha: json && json.commit ? json.commit.sha : "",
-            publishedAt: merged.publishedAt,
-            merged,
-            counts: { added: localPatch.added.length, edited: Object.keys(localPatch.edits).length, deleted: localPatch.deleted.length },
-          };
-        }
-        const msg = apiErrorMessage(json, res.status);
-        const shaConflict = res.status === 409 || (res.status === 422 && /sha/i.test(msg));
-        if (shaConflict && attempt === 0) {
-          await sleep(600);
-          continue;
-        }
-        throw new Error(explainGitHubError(res.status, msg));
+        put = await putPublished(token, merged, sha, commitMessage, onProgress);
       } catch (err) {
-        if (err && err.name === "TypeError") {
-          // network error from fetch
-          throw new Error("Network error — GitHub tak nahi pohanch saka. Internet check karein. (" + err.message + ")");
+        if (err && err.name === "HubNetworkError") {
+          onProgress("Direct upload network fail — alternate GitHub route try ho raha hai…", 57);
+          try {
+            put = await putPublishedViaGitData(token, merged, commitMessage, onProgress);
+          } catch (err2) {
+            if (err2 && err2.name === "HubNetworkError") {
+              throw new Error(
+                "Network error — GitHub tak nahi pohanch saka (upload fail). Internet / proxy / adblock check karein ya doosra browser/network try karein. (" +
+                err2.message + ")"
+              );
+            }
+            throw err2;
+          }
+        } else {
+          throw err;
         }
-        throw err;
       }
+      const { res, json } = put;
+      if (res.ok) {
+        onProgress("Commit ho gaya ✓", 70);
+        return {
+          commitSha: json && json.commit ? json.commit.sha : "",
+          publishedAt: merged.publishedAt,
+          merged,
+          counts: { added: localPatch.added.length, edited: Object.keys(localPatch.edits).length, deleted: localPatch.deleted.length },
+        };
+      }
+      const msg = apiErrorMessage(json, res.status);
+      const shaConflict = res.status === 409 ||
+        (res.status === 422 && /sha|fast.?forward|update is not/i.test(msg));
+      if (shaConflict && attempt === 0) {
+        await sleep(600);
+        continue;
+      }
+      throw new Error(explainGitHubError(res.status, msg));
     }
     throw new Error("Publish fail ho gaya — conflict dobara aa gaya. Dobara try karein.");
   }
