@@ -275,6 +275,7 @@
     S_AF = 9, S_AG = 10, S_AH = 11, S_AI = 12, S_AJ = 13, S_AK = 14, S_AL = 15, S_AN = 16,
     S_AO = 17, S_AP = 18, S_BB = 19, S_BC = 20, S_BD = 21, S_BE = 22, S_BF = 23, S_BP = 24,
     S_BQ = 25, S_AT = 26, S_BH = 27, S_D = 28, S_E = 29, NSLOTS = 30;
+  const EMPTY_SET = new Set();
 
   /* Full-row auto formulas: all base rows + all local rows (BP/BQ/AT/BH are masked on base, auto on local). */
   const FULL_BASE_DEFS = [
@@ -670,11 +671,12 @@
       const colD = engine.cols[cD], colBO = engine.cols[cBO], colBP = engine.cols[cBP];
       const n = engine.nBase;
       const edits = engine.edits, deleted = engine.deleted;
+      const pubDeleted = engine.pubDeleted || EMPTY_SET;
       const masks = info.masks;
       const Dmap = new Map();
       const BPmap = new Map();
       for (let i = 0; i < n; i++) {
-        if (deleted.has(i)) continue;
+        if (deleted.has(i) || pubDeleted.has(i)) continue;
         const ed = edits.size ? edits.get(i) : undefined;
         const d = readVal(ed, cD, colD, i);
         if (d !== "") {
@@ -771,6 +773,7 @@
       const n = engine.nBase;
       const cols = engine.cols;
       const edits = engine.edits, deleted = engine.deleted, local = engine.local;
+      const pubDeleted = engine.pubDeleted || EMPTY_SET;
       const masks = info.masks;
       const res = new Array(NSLOTS);
 
@@ -783,7 +786,7 @@
       });
 
       for (let i = 0; i < n; i++) {
-        if (deleted.has(i)) continue;
+        if (deleted.has(i) || pubDeleted.has(i)) continue;
         const ed = edits.size ? edits.get(i) : undefined;
         const inputs = this._readBaseInputs(engine, info, i, ed);
         this._evalInputs(inputs, maps, now, res);
@@ -822,7 +825,7 @@
           if (vals[d.c] !== nv) rowChanged = true;
           vals[d.c] = nv;
         }
-        if (rowChanged) localChanged.push(li);
+        if (rowChanged && !local[li].pub) localChanged.push(li);
       }
 
       // swap in fresh formula columns
@@ -852,7 +855,7 @@
       const res = new Array(NSLOTS);
       const cols = engine.cols;
       if (ref < engine.nBase) {
-        if (engine.deleted.has(ref)) return;
+        if (engine.deleted.has(ref) || (engine.pubDeleted && engine.pubDeleted.has(ref))) return;
         const ed = engine.edits.size ? engine.edits.get(ref) : undefined;
         const inputs = this._readBaseInputs(engine, info, ref, ed);
         this._evalInputs(inputs, maps, now, res);
@@ -926,6 +929,7 @@
       const n = engine.nBase;
       const cols = engine.cols;
       const edits = engine.edits, deleted = engine.deleted, local = engine.local;
+      const pubDeleted = engine.pubDeleted || EMPTY_SET;
       const masks = info.masks;
       const cD = info.c.sD, cBO = info.c.sBO, cBP = info.c.sBP;
       const colD = cols[cD], colBO = cols[cBO], colBP = cols[cBP];
@@ -945,7 +949,7 @@
       const tBC = targets[0], tBD = targets[1], tBE = targets[2], tBF = targets[3];
 
       for (let i = 0; i < n; i++) {
-        if (deleted.has(i)) continue;
+        if (deleted.has(i) || pubDeleted.has(i)) continue;
         const ed = edits.size ? edits.get(i) : undefined;
         const d = readVal(ed, cD, colD, i);
         let bp;

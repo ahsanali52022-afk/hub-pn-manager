@@ -360,6 +360,7 @@
     const edits = engine.edits;
     const hasEdits = edits && edits.size > 0;
     const deleted = engine.deleted;
+    const pubDeleted = engine.pubDeleted || new Set();
     const local = engine.local || [];
 
     function rvBase(d, i, ed) {
@@ -543,7 +544,7 @@
     } else {
       const deletedSet = deleted || new Set();
       for (let i = 0; i < nBase; i++) {
-        if (deletedSet.has(i)) continue;
+        if (deletedSet.has(i) || pubDeleted.has(i)) continue;
         processRow(false, i, hasEdits ? edits.get(i) : undefined);
       }
       for (let li = 0; li < local.length; li++) processRow(true, li, undefined);
@@ -628,7 +629,7 @@
       pct: totalRows ? (d.fill / totalRows) * 100 : 0,
     }));
 
-    let universeRows = nBase - (deleted ? deleted.size : 0) + local.length;
+    let universeRows = nBase - (engine.deletedBaseCount ? engine.deletedBaseCount() : (deleted ? deleted.size : 0)) + local.length;
     if (refs) universeRows = Math.max(universeRows, 0);
 
     return {
@@ -709,8 +710,10 @@
       if (v == null || String(v) === "") return true;
     }
     if (engine.edits && engine.edits.size) {
+      const pubDeleted = engine.pubDeleted;
       for (const [ri, ed] of engine.edits) {
         if (engine.deleted && engine.deleted.has(ri)) continue;
+        if (pubDeleted && pubDeleted.has(ri)) continue;
         if (!Object.prototype.hasOwnProperty.call(ed, c)) continue;
         if (ed[c] == null || String(ed[c]) === "") return true;
       }
@@ -1429,8 +1432,9 @@
       return out;
     }
     const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
     for (let i = 0; i < engine.nBase; i++) {
-      if (deletedSet.has(i)) continue;
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
       if (match(i)) out.push(i);
     }
     const local = engine.local || [];
@@ -1474,13 +1478,17 @@
     } else {
       for (let k = start; k < end; k++) {
         const ref = drill.refs[k];
+        const lockedRow = engine.isPublishedLocal && engine.isPublishedLocal(ref);
         html += `<tr>` + cols.map((c) => {
           let v = c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "";
           if (c.x === "K" && v !== "" && Number.isFinite(Number(v))) v = fmtInt(Number(v));
-          if (c.edit) {
+          if (c.edit && !lockedRow) {
             const edCls = pivotCellEdited(engine, ref, c.c) ? " drill-edited" : "";
             return `<td class="${c.cls} drill-edit${edCls}" data-edit-col="${c.c}" data-ref="${ref}" ` +
               `title="Click to edit ${esc(c.label)}">${esc(v)}</td>`;
+          }
+          if (c.edit && lockedRow) {
+            return `<td class="${c.cls} drill-locked" title="Published row — read-only">${esc(v)}</td>`;
           }
           return `<td class="${c.cls}">${esc(v)}</td>`;
         }).join("") + `</tr>`;
@@ -1530,6 +1538,10 @@
     const ref = Number(td.dataset.ref);
     const col = Number(td.dataset.editCol);
     if (!Number.isFinite(ref) || !Number.isFinite(col)) return;
+    if (engine.isPublishedLocal && engine.isPublishedLocal(ref)) {
+      notify("Published row read-only hai — edit nahi ho sakta.");
+      return;
+    }
     const cur = pivotRowValue(engine, ref, col);
     const label = drillEditColLabel(engine, col);
     td.classList.add("drill-editing");

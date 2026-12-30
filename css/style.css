@@ -1095,3 +1095,69 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
   .dash-date input { flex: 1; width: auto; }
   .dash-card .card-head { align-items: flex-start; }
 }
+
+/* ---------- Publish / shared read-only rows ---------- */
+.btn-publish { background: #0f766e; border-color: #0f766e; color: #fff; }
+.btn-publish:hover { background: #115e59; border-color: #115e59; }
+.btn-publish:disabled { opacity: 0.55; }
+.btn-publish:hover:disabled { background: #0f766e; border-color: #0f766e; }
+.btn-publish .count-badge { background: rgba(255, 255, 255, 0.24); color: #fff; }
+.publish-summary {
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 8px 0 14px;
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  align-items: center;
+}
+.publish-summary .pub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-weight: 650;
+  font-size: 12.5px;
+}
+.publish-summary .pub-chip.add { color: #166534; border-color: #bbf7d0; background: #f0fdf4; }
+.publish-summary .pub-chip.edit { color: #92400e; border-color: #fde68a; background: #fffbeb; }
+.publish-summary .pub-chip.del { color: #b91c1c; border-color: #fecaca; background: #fff1f2; }
+.publish-summary .muted { margin: 0; flex-basis: 100%; }
+.pub-label { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; color: #334155; }
+.pub-input { width: 100%; box-sizing: border-box; }
+#publishToken { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+#publishMsg { white-space: pre-line; }
+
+.sheet-table tbody tr.row-published td { background: #f5f3ff; }
+.sheet-table tbody tr.row-published:hover td { background: #ede9fe; }
+.sheet-table tbody tr.row-published td.actions-td { background: #f5f3ff !important; }
+.sheet-table tbody tr.row-published:hover td.actions-td { background: #ede9fe !important; }
+.row-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #6d28d9;
+  background: #ede9fe;
+  border: 1px solid #ddd6fe;
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+.input[readonly], .input.field-locked, .field-locked {
+  background: #f8fafc;
+  color: #475569;
+  cursor: not-allowed;
+}
+.pivot-drill-table td.drill-locked {
+  background: #f5f3ff;
+  color: #6d28d9;
+  cursor: not-allowed;
+}

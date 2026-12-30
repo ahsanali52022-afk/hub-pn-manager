@@ -32,6 +32,16 @@
     const p = (x) => String(x).padStart(2, "0");
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
   }
+  function fmtDateTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    try {
+      return d.toLocaleString("en-GB", { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch (e) {
+      return d.toISOString();
+    }
+  }
   function colLetter(c) {
     let s = "";
     c = Number(c);
@@ -107,6 +117,7 @@
     return false;
   }
 
+  let publishBusy = false;
   let toastTimer = null;
   function toast(msg) {
     const el = $("toast");
@@ -231,8 +242,10 @@
       if (v == null || String(v) === "") return true;
     }
     if (engine.edits.size) {
+      const pubDeleted = engine.pubDeleted;
       for (const [ri, ed] of engine.edits) {
         if (engine.deleted.has(ri)) continue;
+        if (pubDeleted && pubDeleted.has(ri)) continue;
         if (!Object.prototype.hasOwnProperty.call(ed, c)) continue;
         if (ed[c] == null || String(ed[c]) === "") return true;
       }
@@ -309,13 +322,21 @@
       for (let i = start; i < end; i++) {
         const ref = refs[i];
         const isLocal = ref >= engine.nBase;
+        const isPub = isLocal && engine.isPublishedLocal(ref);
         const isEdited = !isLocal && engine.edits.has(ref);
         readRowValues(ref, vals);
-        parts.push(`<tr data-ref="${ref}" class="${isLocal ? "row-local" : isEdited ? "row-edited" : ""}">`);
-        parts.push(`<td class="actions-td"><div class="row-actions">` +
-          `<button type="button" class="icon-btn primary" data-act="edit" data-ref="${ref}" title="Edit row">Edit</button>` +
-          `<button type="button" class="icon-btn danger" data-act="del" data-ref="${ref}" title="Delete row">Del</button>` +
-          `</div></td>`);
+        const rowCls = isPub ? "row-published" : isLocal ? "row-local" : isEdited ? "row-edited" : "";
+        parts.push(`<tr data-ref="${ref}" class="${rowCls}">`);
+        if (isPub) {
+          parts.push(`<td class="actions-td"><div class="row-actions">` +
+            `<span class="row-lock" title="Published (shared) row — read-only; edit ya delete nahi ho sakti">🔒 Published</span>` +
+            `</div></td>`);
+        } else {
+          parts.push(`<td class="actions-td"><div class="row-actions">` +
+            `<button type="button" class="icon-btn primary" data-act="edit" data-ref="${ref}" title="Edit row">Edit</button>` +
+            `<button type="button" class="icon-btn danger" data-act="del" data-ref="${ref}" title="Delete row">Del</button>` +
+            `</div></td>`);
+        }
         for (let k = 0; k < cols.length; k++) {
           const c = cols[k];
           const col = engine.cols[c];
@@ -363,8 +384,27 @@
   function updateResetButtons() {
     const s = engine.changeSummary();
     const totalChanges = s.added + s.edited + s.deleted;
-    $("resetBtn").disabled = totalChanges === 0;
-    $("resetBtn2").disabled = totalChanges === 0;
+    const busy = publishBusy;
+    $("resetBtn").disabled = totalChanges === 0 || busy;
+    $("resetBtn2").disabled = totalChanges === 0 || busy;
+    const pubTitle = totalChanges
+      ? `Publish ${fmtInt(totalChanges)} local changes (+${fmtInt(s.added)} added, ${fmtInt(s.edited)} edited, ${fmtInt(s.deleted)} deleted) to live site`
+      : "Koi local change nahi — pehle add / edit / delete karein";
+    const pb = $("publishBtn");
+    if (pb) {
+      pb.disabled = totalChanges === 0 || busy;
+      pb.title = pubTitle;
+    }
+    const pc = $("publishCount");
+    if (pc) pc.textContent = String(totalChanges);
+    const pb2 = $("publishBtn2");
+    if (pb2) {
+      pb2.disabled = totalChanges === 0 || busy;
+      pb2.title = pubTitle;
+      pb2.textContent = totalChanges
+        ? `⇧ Publish Local Changes (${fmtInt(totalChanges)})`
+        : "⇧ Publish Local Changes";
+    }
   }
 
   function renderChips() {
@@ -415,6 +455,15 @@
       if (s.edited) bits.push(`${fmtInt(s.edited)} edited`);
       if (s.deleted) bits.push(`${fmtInt(s.deleted)} deleted`);
       extra = ` · local changes: ${bits.join(", ")} (browser me saved)`;
+    }
+    const pi = engine.publishedInfo;
+    if (pi) {
+      const pbits = [];
+      if (pi.added) pbits.push(`+${fmtInt(pi.added)} added`);
+      if (pi.edited) pbits.push(`${fmtInt(pi.edited)} edited`);
+      if (pi.deleted) pbits.push(`${fmtInt(pi.deleted)} deleted`);
+      extra += ` · published${pi.publishedAt ? " " + fmtDateTime(pi.publishedAt) : ""}` +
+        (pbits.length ? ` (${pbits.join(", ")}, shared read-only)` : "");
     }
     const fst = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
     const fx = fst.loaded ? ` · live formulas ✓ (NOW ${fst.nowDate})` : "";
@@ -617,6 +666,7 @@
    * ============================================================ */
   let rowEditingRef = null;
   let rowBaseValues = null;
+  let rowReadOnly = false;
   let rowSaving = false;
   let datalistsBuilt = false;
   let datalistsDirty = true;
@@ -651,6 +701,8 @@
     ensureRowDatalists();
     const nCols = engine.nCols();
     rowEditingRef = ref;
+    const isPubRow = ref !== null && engine.isPublishedLocal && engine.isPublishedLocal(ref);
+    rowReadOnly = !!isPubRow;
     let values, baseValues, title, hint;
     if (ref === null) {
       values = new Array(nCols).fill("");
@@ -665,6 +717,10 @@
         for (let c = 0; c < nCols; c++) baseValues[c] = engine.getBaseValue(ref, c);
         title = "Edit Row (sheet row)";
         hint = `Sheet row #${fmtInt(ref + 1)} edit ho rahi hai. Jo cells change karenge wo local edits me save honge (highlight honge); "Reset local changes" se original value wapis aa jayegi. ƒ formula cells locked hain aur input edit karne par live recalculate hote hain.`;
+      } else if (isPubRow) {
+        baseValues = null;
+        title = "Published Row (read-only)";
+        hint = "Ye row shared published data (data/published.json) se aayi hai — tamam visitors ke liye read-only hai. Isay edit ya delete nahi kar sakte. Aap apni nayi local rows add / edit kar sakte hain.";
       } else {
         baseValues = values.slice();
         title = "Edit Local Row";
@@ -679,26 +735,35 @@
     for (let c = 0; c < nCols; c++) {
       const col = engine.cols[c];
       const isFormula = ref === null ? engine.isLocalFormulaCol(c) : engine.isFormulaCell(ref, c);
-      const changed = !isFormula && baseValues && values[c] !== baseValues[c];
-      const listAttr = datalistCols.has(c) && !isFormula ? ` list="dl_${c}"` : "";
+      const locked = isPubRow || isFormula;
+      const changed = !locked && baseValues && values[c] !== baseValues[c];
+      const listAttr = datalistCols.has(c) && !locked ? ` list="dl_${c}"` : "";
       const labelCls = [];
       if (changed) labelCls.push("field-changed");
       if (isFormula) labelCls.push("field-formula");
       const labelAttr = labelCls.length ? ` class="${labelCls.join(" ")}"` : "";
       const fxBadge = isFormula ? `<span class="f-fx" title="Live formula — auto calculated, not editable">ƒ</span>` : "";
-      const roAttr = isFormula
-        ? ` readonly tabindex="-1" title="Live formula cell — value auto calculate hoti hai"` + (values[c] === "" ? ` placeholder="ƒ auto"` : "")
-        : "";
+      let roAttr = "";
+      if (isPubRow) {
+        roAttr = ` readonly tabindex="-1" title="Published row — read-only" class="field-locked"`;
+      } else if (isFormula) {
+        roAttr = ` readonly tabindex="-1" title="Live formula cell — value auto calculate hoti hai"` +
+          (values[c] === "" ? ` placeholder="ƒ auto"` : "");
+      }
       parts.push(`<label data-col="${c}"${labelAttr}>` +
         `<span>${esc(col.header || "(blank)")}<span class="f-col">${esc(colX(c))}</span>${fxBadge}</span>` +
         `<input id="rf_${c}" data-col="${c}" type="text" autocomplete="off" spellcheck="false" value="${escAttr(values[c])}"${listAttr}${roAttr} />` +
         `</label>`);
     }
     $("rowFormGrid").innerHTML = parts.join("");
+    const saveBtn = $("rowModalSave");
+    const cancelBtn = $("rowModalCancel");
+    if (saveBtn) saveBtn.hidden = rowReadOnly;
+    if (cancelBtn) cancelBtn.textContent = rowReadOnly ? "Close" : "Cancel";
     openModal($("rowModal"));
     const focusCol = IDX.cn >= 0 ? IDX.cn : 0;
     setTimeout(() => {
-      const el = $("rf_" + focusCol);
+      const el = rowReadOnly ? $("rowModalCancel") : $("rf_" + focusCol);
       if (el) { el.focus(); if (el.select) el.select(); }
     }, 30);
   }
@@ -708,11 +773,16 @@
     closeModal($("rowModal"));
     rowEditingRef = null;
     rowBaseValues = null;
+    rowReadOnly = false;
   }
 
   async function saveRowForm(e) {
     e.preventDefault();
     if (rowSaving) return;
+    if (rowReadOnly || (rowEditingRef !== null && engine.isPublishedLocal && engine.isPublishedLocal(rowEditingRef))) {
+      toast("Published row read-only hai — edit nahi ho sakti.");
+      return;
+    }
     const nCols = engine.nCols();
     const vals = new Array(nCols);
     for (let c = 0; c < nCols; c++) {
@@ -778,6 +848,14 @@
   }
 
   async function handleDeleteRow(ref) {
+    if (engine.isPublishedLocal && engine.isPublishedLocal(ref)) {
+      toast("Published row read-only hai — delete nahi ho sakti.");
+      return;
+    }
+    if (engine.isPublishedDeletedBase && engine.isPublishedDeletedBase(ref)) {
+      toast("Ye row published delete hai — delete nahi ho sakti.");
+      return;
+    }
     const isLocal = engine.isLocal(ref);
     const cn = (IDX.cn >= 0 ? engine.getValue(ref, IDX.cn) : "") || engine.getValue(ref, 0);
     const label = cn ? `CN ${cn}` : `row #${fmtInt(ref + 1)}`;
@@ -821,7 +899,8 @@
     if (!total) { toast("Koi local change nahi hai."); return; }
     const msg = "Reset local changes?\n\n" +
       `${fmtInt(s.added)} added, ${fmtInt(s.edited)} edited, ${fmtInt(s.deleted)} deleted rows discard ho jayengi ` +
-      `aur original "all" sheet data wapis aa jayega.`;
+      `aur original "all" sheet data wapis aa jayega.` +
+      (engine.publishedInfo ? "\n\nPublished (shared) rows barqarar rahengi." : "");
     if (!window.confirm(msg)) return;
     try {
       await engine.resetLocal();
@@ -833,6 +912,157 @@
       console.error(err);
       toast("Reset failed: " + err.message);
     }
+  }
+
+  /* ============================================================
+   * Publish modal (GitHub Contents API → data/published.json)
+   * ============================================================ */
+  function showPublishMsg(text, cls) {
+    const el = $("publishMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+  function setPublishProgress(text, pct) {
+    const wrap = $("publishProgressWrap");
+    const bar = $("publishProgressBar");
+    const txt = $("publishProgressText");
+    if (!wrap) return;
+    if (!text && !pct) wrap.hidden = true;
+    else wrap.hidden = false;
+    if (bar) bar.style.width = Math.max(0, Math.min(100, Number(pct) || 0)) + "%";
+    if (txt) txt.textContent = text || "";
+  }
+  function renderPublishSummary() {
+    const host = $("publishSummary");
+    if (!host) return;
+    const s = engine.changeSummary();
+    const total = s.added + s.edited + s.deleted;
+    host.innerHTML =
+      `<span class="pub-chip add">+${fmtInt(s.added)} added</span>` +
+      `<span class="pub-chip edit">${fmtInt(s.edited)} edited</span>` +
+      `<span class="pub-chip del">${fmtInt(s.deleted)} deleted</span>` +
+      `<span class="muted">${total
+        ? "Ye changes data/published.json me merge + commit honge. Publish ke baad aap ke personal changes clear ho jayenge; published rows sab ke liye read-only rahengi."
+        : "Koi personal local change nahi hai — pehle kuch add / edit / delete karein."}</span>`;
+  }
+  function syncPublishGoBtn() {
+    const btn = $("publishGoBtn");
+    if (!btn) return;
+    const s = engine.changeSummary();
+    btn.disabled = publishBusy || (s.added + s.edited + s.deleted) === 0;
+  }
+  function setPublishBusyUi(busy) {
+    publishBusy = !!busy;
+    for (const id of ["publishToken", "publishRemember", "publishMessage", "publishClose", "publishCancel"]) {
+      const el = $(id);
+      if (el) el.disabled = publishBusy;
+    }
+    updateResetButtons();
+    syncPublishGoBtn();
+  }
+  function openPublishModal() {
+    if (publishBusy) return;
+    const P = window.HubPublish;
+    if (!P) { toast("Publish module load nahi hua — page refresh karein."); return; }
+    const s = engine.changeSummary();
+    if ((s.added + s.edited + s.deleted) === 0) {
+      toast("Publish karne ke liye koi local change nahi hai.");
+      return;
+    }
+    const saved = P.getToken();
+    $("publishToken").value = saved;
+    $("publishRemember").checked = !!saved;
+    $("publishMessage").value = "";
+    $("publishMessage").placeholder =
+      `Publish local changes (+${s.added} added, ${s.edited} edited, ${s.deleted} deleted)`;
+    setPublishProgress("", 0);
+    showPublishMsg("", "");
+    renderPublishSummary();
+    syncPublishGoBtn();
+    openModal($("publishModal"));
+    setTimeout(() => {
+      const target = saved ? $("publishGoBtn") : $("publishToken");
+      if (target) target.focus();
+    }, 30);
+  }
+  function closePublishModal() {
+    if (publishBusy) return;
+    closeModal($("publishModal"));
+  }
+  async function runPublish() {
+    if (publishBusy) return;
+    const P = window.HubPublish;
+    if (!P) { showPublishMsg("Publish module load nahi hua — page refresh karein.", "err"); return; }
+    const s = engine.changeSummary();
+    if ((s.added + s.edited + s.deleted) === 0) {
+      showPublishMsg("Publish karne ke liye koi local change nahi hai.", "err");
+      return;
+    }
+    const token = $("publishToken").value.trim();
+    if (!token) {
+      showPublishMsg("GitHub Fine-grained token enter karein (Contents: Read and write).", "err");
+      $("publishToken").focus();
+      return;
+    }
+    setPublishBusyUi(true);
+    setPublishProgress("Publish shuru ho raha hai…", 2);
+    showPublishMsg("", "");
+    let result;
+    try {
+      result = await P.publish({
+        token,
+        commitMessage: $("publishMessage").value.trim(),
+        engine,
+        onProgress: (text, pct) => setPublishProgress(text, pct),
+      });
+    } catch (err) {
+      console.warn("Publish failed:", err);
+      setPublishBusyUi(false);
+      setPublishProgress("", 0);
+      const msg = err && err.message ? err.message : String(err);
+      showPublishMsg("Publish fail ho gaya: " + msg, "err");
+      if (/token|401|403/i.test(msg)) {
+        const el = $("publishToken");
+        if (el) { el.focus(); if (el.select) el.select(); }
+      }
+      return;
+    }
+
+    // Commit succeeded → remember/clear token per user's choice
+    if ($("publishRemember").checked) P.saveToken(token);
+    else P.clearToken();
+
+    setPublishProgress("Commit ho gaya ✓ — live site par reflect hone ka intezar…", 72);
+    let live = false;
+    try {
+      live = await P.waitForPublished(result.publishedAt, {
+        onProgress: (text, pct) => setPublishProgress(text, pct),
+      });
+    } catch (err) {
+      console.warn("Published overlay wait failed", err);
+    }
+    // Clear this browser's personal changes; published rows are preserved in memory/overlay
+    try { await engine.resetLocal(); } catch (err) { console.warn("Local reset after publish failed", err); }
+
+    const doneMsg = `Published ✓ (+${fmtInt(result.counts.added)} added, ${fmtInt(result.counts.edited)} edited, ${fmtInt(result.counts.deleted)} deleted)`;
+    if (live) {
+      setPublishProgress("Live site par publish ho gaya ✓ — page refresh ho raha hai…", 100);
+      showPublishMsg(doneMsg, "ok");
+      await new Promise((r) => setTimeout(r, 700));
+      const url = new URL(window.location.href);
+      url.searchParams.set("_pub", String(Date.now()));
+      window.location.replace(url.toString());
+      return;
+    }
+    // CDN raw still stale after timeout: commit is safe, personal changes already cleared.
+    setPublishBusyUi(false);
+    renderPublishSummary();
+    setPublishProgress("Commit ho gaya ✓ — live CDN update me 1–2 minute lag sakta hai.", 100);
+    showPublishMsg(doneMsg + " — page 1–2 minute baad refresh karein (Ctrl+F5).", "warn");
+    refreshQuickSelects();
+    datalistsDirty = true;
+    applyFilters({ resetPage: true });
   }
 
   /* ============================================================
@@ -1943,8 +2173,22 @@
     $("resetBtn").addEventListener("click", resetAllLocal);
     $("resetBtn2").addEventListener("click", resetAllLocal);
 
+    /* publish modal */
+    $("publishBtn").addEventListener("click", openPublishModal);
+    $("publishBtn2").addEventListener("click", openPublishModal);
+    $("publishClose").addEventListener("click", closePublishModal);
+    $("publishCancel").addEventListener("click", closePublishModal);
+    $("publishGoBtn").addEventListener("click", runPublish);
+    for (const id of ["publishToken", "publishMessage"]) {
+      const el = $(id);
+      if (el) el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); runPublish(); }
+      });
+    }
+
     /* backdrop clicks */
     $("rowModal").addEventListener("click", (e) => { if (e.target === $("rowModal")) closeRowModal(); });
+    $("publishModal").addEventListener("click", (e) => { if (e.target === $("publishModal")) closePublishModal(); });
     $("columnsModal").addEventListener("click", (e) => { if (e.target === $("columnsModal")) closeModal($("columnsModal")); });
     $("importModal").addEventListener("click", (e) => { if (e.target === $("importModal")) closeImportModal(); });
     $("exportModal").addEventListener("click", (e) => { if (e.target === $("exportModal")) closeExportModal(); });
@@ -1953,6 +2197,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
       if (isModalOpen($("rowModal"))) closeRowModal();
+      else if (isModalOpen($("publishModal"))) closePublishModal();
       else if (isModalOpen($("columnsModal"))) closeModal($("columnsModal"));
       else if (isModalOpen($("importModal"))) closeImportModal();
       else if (isModalOpen($("exportModal"))) closeExportModal();
@@ -2006,6 +2251,19 @@
       await engine.loadLocal();
     } catch (err) {
       console.warn("Local storage load failed, continuing with original data", err);
+    }
+
+    $("loaderTitle").textContent = "Loading shared published data…";
+    $("loaderMsg").textContent = "Checking data/published.json…";
+    $("loaderBar").style.width = "47%";
+    await tick();
+    try {
+      if (window.HubPublish) {
+        const patch = await window.HubPublish.fetchPublished();
+        if (patch) engine.applyPublishedPatch(patch);
+      }
+    } catch (err) {
+      console.warn("Published overlay load failed, continuing with base data", err);
     }
 
     $("loaderTitle").textContent = "Loading lookup sheets…";

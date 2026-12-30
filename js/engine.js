@@ -34,7 +34,10 @@
       this.nBase = 0;
       this.edits = new Map();    // baseRow -> { colIdx: stringValue }
       this.deleted = new Set();  // baseRow
-      this.local = [];           // [{ id, values: string[] }]
+      this.pubDeleted = new Set(); // baseRow deleted by published.json
+      this.publishedInfo = null;  // summary of applied published.json overlay
+      this._pubSeq = 0;
+      this.local = [];           // [{ id, values: string[], pub?: true }]
       this.nextLocalId = 1;
       this.db = null;
       this._nextIndex = null;
@@ -199,6 +202,155 @@
       this._nextIndex = null;
     }
 
+    /* ---------------- published overlay (data/published.json) ---------------- */
+
+    async loadPublished(fetcher) {
+      if (typeof fetcher !== "function") return null;
+      try {
+        const patch = await fetcher();
+        if (patch) return this.applyPublishedPatch(patch);
+      } catch (err) {
+        console.warn("Published overlay load failed, continuing with base data", err);
+      }
+      this.publishedInfo = null;
+      return null;
+    }
+
+    _setBaseValueRaw(ref, c, value) {
+      const col = this.cols[c];
+      if (!col || ref < 0 || ref >= this.nBase) return;
+      const v = value == null ? "" : String(value);
+      if (!(col.ids instanceof Uint32Array)) {
+        const arr = new Uint32Array(this.nBase);
+        arr.set(col.ids);
+        col.ids = arr;
+        col.width = 4;
+      }
+      let id = 0;
+      if (v !== "") {
+        if (!col._index) this.dictIndex(c);
+        id = col._index.get(v);
+        if (id === undefined) {
+          id = col.dict.length;
+          col.dict.push(v);
+          col._index.set(v, id);
+        }
+      }
+      col.ids[ref] = id;
+      col._lower = null;
+      col._numVals = null;
+      col._sortKeys = null;
+    }
+
+    /**
+     * Apply the shared published overlay before formulas are attached.
+     * Base edits are baked into base dictionaries (so they behave like base data),
+     * published deletes live in pubDeleted, and published added rows are appended
+     * to local with pub: true (in-memory only, never written to IndexedDB).
+     */
+    applyPublishedPatch(patch) {
+      const n = this.nBase;
+      const nCols = this.cols.length;
+      if (!patch || typeof patch !== "object") {
+        this.publishedInfo = null;
+        return null;
+      }
+      const edits = patch.edits && typeof patch.edits === "object" && !Array.isArray(patch.edits) ? patch.edits : {};
+      let editRows = 0;
+      for (const key of Object.keys(edits)) {
+        if (!/^\d+$/.test(key)) continue;
+        const ref = Number(key);
+        if (!Number.isInteger(ref) || ref < 0 || ref >= n) continue;
+        const ch = edits[key];
+        if (!ch || typeof ch !== "object" || Array.isArray(ch)) continue;
+        let any = false;
+        for (const ck of Object.keys(ch)) {
+          if (!/^\d+$/.test(ck)) continue;
+          const c = Number(ck);
+          if (!Number.isInteger(c) || c < 0 || c >= nCols) continue;
+          this._setBaseValueRaw(ref, c, ch[ck]);
+          any = true;
+        }
+        if (any) editRows++;
+      }
+      this.pubDeleted = new Set();
+      const delList = Array.isArray(patch.deleted) ? patch.deleted : [];
+      for (const raw of delList) {
+        const ref = Number(raw);
+        if (Number.isInteger(ref) && ref >= 0 && ref < n) this.pubDeleted.add(ref);
+      }
+      let addedCount = 0;
+      const added = Array.isArray(patch.added) ? patch.added : [];
+      for (let i = 0; i < added.length; i++) {
+        const src = added[i];
+        if (!Array.isArray(src)) continue;
+        const vals = new Array(nCols);
+        for (let c = 0; c < nCols; c++) {
+          const v = src[c];
+          vals[c] = v == null ? "" : String(v);
+        }
+        this.local.push({ id: "pub-" + (++this._pubSeq), pub: true, values: vals });
+        addedCount++;
+      }
+      this._nextIndex = null;
+      this._tokCache.clear();
+      const publishedAt = typeof patch.publishedAt === "string" ? patch.publishedAt : "";
+      if (!editRows && !addedCount && !this.pubDeleted.size && !publishedAt) {
+        this.publishedInfo = null;
+        return null;
+      }
+      this.publishedInfo = {
+        publishedAt,
+        baseRows: Number(patch.baseRows) || n,
+        added: addedCount,
+        edited: editRows,
+        deleted: this.pubDeleted.size,
+      };
+      return this.publishedInfo;
+    }
+
+    /** Build a shareable patch of this browser's personal (non-published) changes. */
+    collectLocalPatch() {
+      const nCols = this.cols.length;
+      const isLocalFx = (c) => !!(
+        (this.localFormulaFlags && this.localFormulaFlags[c]) ||
+        (this.formulaInfo && this.formulaInfo.localAutoSet && this.formulaInfo.localAutoSet.has(c))
+      );
+      const added = [];
+      for (const lr of this.local) {
+        if (lr.pub) continue;
+        const vals = new Array(nCols);
+        for (let c = 0; c < nCols; c++) {
+          vals[c] = isLocalFx(c) ? "" : (lr.values[c] == null ? "" : String(lr.values[c]));
+        }
+        added.push(vals);
+      }
+      const edits = {};
+      for (const [ref, ed] of this.edits) {
+        if (ref < 0 || ref >= this.nBase) continue;
+        if (this.deleted.has(ref) || this.pubDeleted.has(ref)) continue;
+        const out = {};
+        for (const ck of Object.keys(ed)) {
+          const c = Number(ck);
+          if (!Number.isInteger(c) || c < 0 || c >= nCols) continue;
+          if (this.isFormulaCell(ref, c)) continue;
+          const v = ed[ck] == null ? "" : String(ed[ck]);
+          const baseVal = this.cols[c].dict[this.cols[c].ids[ref]];
+          if (v === baseVal) continue;
+          out[ck] = v;
+        }
+        if (Object.keys(out).length) edits[String(ref)] = out;
+      }
+      const deleted = [];
+      for (const ref of this.deleted) {
+        if (ref < 0 || ref >= this.nBase) continue;
+        if (this.pubDeleted.has(ref)) continue;
+        deleted.push(ref);
+      }
+      deleted.sort((a, b) => a - b);
+      return { version: 1, baseRows: this.nBase, added, edits, deleted };
+    }
+
     /* ---------------- live formulas integration ---------------- */
 
     /**
@@ -336,7 +488,7 @@
         const st = tx.objectStore(STORE_ROWS);
         for (let j = s; j < end; j++) {
           const lr = this.local[indexes[j]];
-          if (lr) st.put({ id: lr.id, values: lr.values });
+          if (lr && !lr.pub) st.put({ id: lr.id, values: lr.values });
         }
         await txDone(tx);
         await new Promise((r) => setTimeout(r, 0));
@@ -356,7 +508,7 @@
         const st = tx.objectStore(STORE_ROWS);
         for (let j = s; j < stop; j++) {
           const lr = this.local[j];
-          if (lr) st.put({ id: lr.id, values: lr.values });
+          if (lr && !lr.pub) st.put({ id: lr.id, values: lr.values });
         }
         await txDone(tx);
         await new Promise((r) => setTimeout(r, 0));
@@ -368,11 +520,41 @@
     nCols() { return this.cols.length; }
 
     rowCount() {
-      return this.nBase - this.deleted.size + this.local.length;
+      return this.nBase - this.deletedBaseCount() + this.local.length;
     }
 
+    deletedBaseCount() {
+      if (!this.pubDeleted.size) return this.deleted.size;
+      let c = this.deleted.size + this.pubDeleted.size;
+      for (const r of this.pubDeleted) if (this.deleted.has(r)) c--;
+      return c;
+    }
+
+    isBaseDeleted(ref) {
+      return this.deleted.has(ref) || this.pubDeleted.has(ref);
+    }
+
+    isPublishedDeletedBase(ref) {
+      return ref < this.nBase && this.pubDeleted.has(ref);
+    }
+
+    isPublishedLocal(ref) {
+      if (ref < this.nBase) return false;
+      const lr = this.local[ref - this.nBase];
+      return !!(lr && lr.pub);
+    }
+
+    /** Personal (non-published) local changes only — what Publish would share. */
     changeSummary() {
-      return { added: this.local.length, edited: this.edits.size, deleted: this.deleted.size };
+      let added = 0, edited = 0, deleted = 0;
+      for (const lr of this.local) if (!lr.pub) added++;
+      for (const ref of this.edits.keys()) {
+        if (!this.isBaseDeleted(ref)) edited++;
+      }
+      for (const ref of this.deleted) {
+        if (!this.pubDeleted.has(ref)) deleted++;
+      }
+      return { added, edited, deleted };
     }
 
     isLocal(ref) { return ref >= this.nBase; }
@@ -512,6 +694,7 @@
     async updateRow(ref, newValues) {
       const nCols = this.cols.length;
       let changed = 0;
+      if (this.isPublishedLocal(ref) || this.isPublishedDeletedBase(ref)) return 0;
       const info = this.formulaInfo;
       const crossCols = info ? [info.c.sB, info.c.sD, info.c.sBO, info.c.sBP] : null;
       if (ref < this.nBase) {
@@ -591,6 +774,7 @@
     }
 
     async deleteRow(ref) {
+      if (this.isPublishedLocal(ref) || this.isPublishedDeletedBase(ref)) return false;
       if (ref < this.nBase) {
         this.deleted.add(ref);
         const hadEdit = this.edits.delete(ref);
@@ -624,7 +808,8 @@
     async resetLocal() {
       this.edits.clear();
       this.deleted.clear();
-      this.local = [];
+      // Published added rows are shared, read-only additions — keep them in memory.
+      this.local = this.local.filter((r) => r.pub);
       this.nextLocalId = 1;
       this._nextIndex = null;
       this._tokCache.clear();
@@ -684,7 +869,7 @@
         const mcCol = this.cols[matchCol];
         const hasBaseEdits = this.edits.size > 0;
         for (let i = 0; i < this.nBase; i++) {
-          if (this.deleted.has(i)) continue;
+          if (this.deleted.has(i) || this.pubDeleted.has(i)) continue;
           let v = mcCol.dict[mcCol.ids[i]];
           if (hasBaseEdits) {
             const ed = this.edits.get(i);
@@ -742,7 +927,7 @@
       const index = new Map();
       const hasBaseEdits = this.edits.size > 0;
       for (let i = 0; i < this.nBase; i++) {
-        if (this.deleted.has(i)) continue;
+        if (this.deleted.has(i) || this.pubDeleted.has(i)) continue;
         let v = mcCol.dict[mcCol.ids[i]];
         if (hasBaseEdits) {
           const ed = this.edits.get(i);
@@ -812,6 +997,7 @@
           } else {
             const li = ref - this.nBase;
             const virtual = li >= this.local.length;
+            if (!virtual && this.local[li].pub) { unchanged++; continue; }
             const lrVals = virtual ? newRows[li - this.local.length] : this.local[li].values;
             const oldCross = crossCols ? crossCols.map((cc) => lrVals[cc] == null ? "" : String(lrVals[cc])) : null;
             let didChange = false;
@@ -1020,17 +1206,18 @@
 
       const edits = this.edits;
       const deleted = this.deleted;
+      const pubDeleted = this.pubDeleted;
       const hasFilters = quick.length > 0 || colFilters.length > 0 || tokens.length > 0;
       let out = [];
 
       if (!hasFilters) {
-        out = new Array(Math.max(0, n - deleted.size));
+        out = new Array(Math.max(0, n - this.deletedBaseCount()));
         let k = 0;
-        if (deleted.size === 0) {
+        if (deleted.size === 0 && pubDeleted.size === 0) {
           for (let i = 0; i < n; i++) out[k++] = i;
         } else {
           for (let i = 0; i < n; i++) {
-            if (!deleted.has(i)) out[k++] = i;
+            if (!deleted.has(i) && !pubDeleted.has(i)) out[k++] = i;
           }
         }
         out.length = k;
@@ -1038,7 +1225,7 @@
         const mask = new Uint8Array(n);
         let alive = 0;
         for (let i = 0; i < n; i++) {
-          if (!deleted.has(i) && !edits.has(i)) { mask[i] = 1; alive++; }
+          if (!deleted.has(i) && !pubDeleted.has(i) && !edits.has(i)) { mask[i] = 1; alive++; }
         }
         // quick equality filters (single value, ya values array = OR within column)
         for (let k = 0; k < quick.length && alive > 0; k++) {
@@ -1114,7 +1301,7 @@
       // scan above already includes them in their original order) + local rows
       if (hasFilters && edits.size) {
         for (const idx of edits.keys()) {
-          if (deleted.has(idx)) continue;
+          if (deleted.has(idx) || pubDeleted.has(idx)) continue;
           if (this._matchesGeneric(idx, quick, colFilters, tokens)) out.push(idx);
         }
       }

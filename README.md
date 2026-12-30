@@ -1,6 +1,25 @@
 # Hub PN Manager — All Sheet Web App
 
-GitHub Pages par host hone wali pure-client-side web app jo `master hub pn 10-oct-26.xlsx` workbook ki **`all`** sheet ka table bilkul usi shakal me dikhati hai (same 71 columns, same headers, same rows) — search, filter, edit, delete, bulk add from file (CSV / Excel / JSON), import & update aur export (CSV / JSON / Excel) ke sath.
+GitHub Pages par host hone wali pure-client-side web app jo `master hub pn 10-oct-26.xlsx` workbook ki **`all`** sheet ka table bilkul usi shakal me dikhati hai (same 71 columns, same headers, same rows) — search, filter, edit, delete, bulk add from file (CSV / Excel / JSON), import & update, export (CSV / JSON / Excel), aur local changes ko live site par **Publish** karne ke sath.
+
+## Publish (shared updates)
+
+Aap ke add / edit / delete personal changes pehle browser ki IndexedDB me save hote hain. Unhe sab visitors ke liye live site par dikhane ke liye:
+
+1. Table toolbar ya **Import / Export → Local Data & Storage** card me **⇧ Publish** button dabayein.
+2. GitHub **Fine-grained Personal Access Token** enter karein:
+   - GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token.
+   - Repository access: **Only select repositories** → `ahsanali52022-afk/hub-pn-manager`.
+   - Permissions → Repository permissions → **Contents: Read and write**.
+3. **Publish to Live Site** dabayein. App GitHub Contents API se `data/published.json` read kar ke aap ke changes merge karta hai (naye local edits remote cells ko override karte hain, deletes union hote hain, added rows append hoti hain) aur `main` branch par commit karta hai. Conflict (409) par ek dafa automatically retry hota hai.
+4. Commit ke baad app raw.githubusercontent.com par naya `publishedAt` aane tak wait karta hai, phir aap ke personal local changes clear kar ke page reload karta hai — naya overlay sab visitors ko dikhne lagta hai.
+
+Notes:
+- Token sirf `api.github.com` par bheja jata hai. "Remember token" tick karne par hi woh isi browser ke `localStorage` (`hubpn_publish_token`) me save hota hai — shared PC par tick na karein.
+- Published added rows table me 🔒 **Published** lock ke sath purple highlight me aati hain aur **read-only** hoti hain (edit / delete nahi ho sakti; dashboard drill-down me bhi edit locked hai).
+- Reset local changes aap ke personal changes clear karta hai magar published (shared) additions / deletes barqarar rehte hain.
+- `data/published.json` schema: `{ version: 1, publishedAt, baseRows, added: [values[]...], edits: { "<baseRowIndex>": { "<colIndex>": "<value>" } }, deleted: [baseRowIndex...] }`. Formula columns added rows se strip kar ke publish hoti hain aur load par dobara calculate hoti hain.
+- Boot par overlay `data/published.json` se load hota hai (GitHub Pages par pehle raw.githubusercontent.com se, phir relative path se); placeholder/khali file par koi overlay nahi lagta.
 
 ## Features
 
@@ -101,11 +120,13 @@ js/engine.js                 Data engine: binary load, IndexedDB local store, fi
 js/formulas.js               Live Excel formula engine + lookup sheet loader (Sheet3, arival, ATEMPT, external caches)
 js/app.js                    UI wiring: table, search, filters, modals, import/export, mapping, formula read-only fields
 js/dashboard.js              Full Data Dashboard: aggregation, full filters, KPI cards, SVG charts, tables, INPROCESS COD pivot
+js/publish.js                Publish local changes to data/published.json via GitHub Contents API (+ overlay fetch/merge)
 js/last_activity.js          Last Activity tab script
 vendor/xlsx.full.min.js      SheetJS CE 0.20.3 (Excel read/write, Apache-2.0)
 data/all.bin.gz              Processed "all" sheet dataset (~20.5 MB)
 data/info.json               Column stats (human readable)
 data/last_activity.js        Last Activity data
+data/published.json          Shared published overlay (publish button se yahan commit hota hai; initial placeholder)
 data/sheets/                 Lookup sheets (Sheet3.json.gz etc.) + manifest.json
 scripts/build_data.py        Excel -> binary dataset builder
 scripts/build_sheets.py      Excel -> lookup sheet gzip JSON builder
@@ -115,7 +136,9 @@ scripts/extract_last_activity.py  Last Activity extraction script
 ## Storage Details
 
 - Base dataset immutable hai (`data/all.bin.gz`).
-- Local additions / edits / deletes IndexedDB database `hubpn_all_v1` me save hote hain (stores: `rows`, `edits`, `deleted`, `meta`).
+- Personal local additions / edits / deletes IndexedDB database `hubpn_all_v1` me save hote hain (stores: `rows`, `edits`, `deleted`, `meta`). Published added rows kabhi IndexedDB me write nahi hoti (`pub: true` in-memory only).
+- Shared published changes `data/published.json` me rehte hain aur boot par base data ke upar apply hote hain (base edits base dictionaries me bake, deletes `pubDeleted`, added rows read-only local rows). Publish ke baad personal changes clear ho jate hain; Reset personal changes clear karta hai magar published overlay barqarar rehta hai.
+- GitHub publish token (optional) sirf checkbox tick karne par `localStorage` key `hubpn_publish_token` me save hota hai.
 - Dusre computer/browser par data le jane ke liye **Export → JSON backup** karein aur wahan **Import & Update** karein (ya CSV export bhi import ho sakta hai).
 
 ## Credits
