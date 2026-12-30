@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=22" />
+  <link rel="stylesheet" href="css/style.css?v=23" />
 </head>
 <body>
   <header class="topbar">
@@ -25,6 +25,7 @@
         <button class="tab active" data-view="table">Table</button>
         <button class="tab" data-view="dashboard">Dashboard</button>
         <button class="tab" data-view="lastactivity">Last Activity</button>
+        <button class="tab" data-view="logisticscod">Logistics COD</button>
         <button class="tab" data-view="data">Import / Export</button>
         <button class="tab" data-view="help">Help</button>
       </nav>
@@ -417,6 +418,7 @@
             <li><strong>Publish (shared updates)</strong> — jab aap ke paas personal local changes hon (add / edit / delete), <strong>Publish</strong> button dabayein. App GitHub Contents API se aap ke changes ko repo <code>ahsanali52022-afk/hub-pn-manager</code> ki <code>data/published.json</code> me merge + commit karta hai; phir live site ke tamam visitors ko woh changes dikhte hain. Iske liye GitHub <strong>Fine-grained PAT</strong> chahiye: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → repository <code>ahsanali52022-afk/hub-pn-manager</code> select karein → Permissions → Repository permissions → <strong>Contents: Read and write</strong>. Token sirf <code>api.github.com</code> par bheja jata hai aur (agar aap checkbox tick karein) sirf isi browser ke localStorage me save hota hai — kisi shared PC par save na karein. Publish ke baad aap ke personal changes clear ho jate hain; published added rows table me lock icon ke sath <strong>read-only</strong> hoti hain (edit / delete nahi ho sakti) aur Reset par bhi barqarar rehti hain. Dubara Publish karne par pehle se published changes ke sath merge hota hai (naye edits override, deletes union, added rows append). Network error par app requests retry karta hai aur PUT upload block ho to alternate GitHub Git Data API route se commit karta hai.</li>
             <li><strong>Dashboard</strong> tab - poori <code>all</code> sheet ka live dashboard: KPI cards (shipments, unique CNs, total amount, deposit, average, tracked), status donut, monthly trend (Shipments / Amount), <strong>INPROCESS COD DATA</strong> pivot table (Excel format: <code>Count of cn</code>, Row Labels = main station BB, Jan-2026..Dec-2026 months, in-process statuses AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, (blank), #N/A, Grand Total; default Year 2026, dashboard filters ke sath live update; kisi bhi number, row label ya Grand Total par click karne par us ke underlying rows ek drill-down modal me khulte hain — paging aur CSV download ke sath; drill-down report me <code>clarence</code> (AQ), <code>Remark a</code> (AR) aur <code>clarence end</code> (AS) columns par click kar ke values seedha inline edit karein — Enter = save, Esc = cancel, aur change table + dashboard dono me live update hota hai), top origins, destinations, ageing buckets, brands, couriers, status details table aur data completeness/fill rates. Dashboard par <strong>multi-select full filters</strong> (search all columns, status, origin, destination, pick month, year, TYPE, brand, ageing bucket, pick date range, amount range, aur <strong>All-column filters</strong> — kisi bhi 71 columns par multi-select values; ek column me multiple values OR, alag columns AND) lagte hain aur har KPI/chart/table filtered data par update hota hai. Local add/edit/delete bhi shamil hote hain. <strong>Dashboard ki har value clickable hai</strong> — KPI cards, status donut slices/legend, monthly chart bars/labels, top origins / destinations / brands / couriers, ageing buckets, status details rows, fill rates, data overview facts aur pivot — click karne par us value ke matching rows usi drill-down modal me khulte hain (dashboard filters applied, paging, CSV download, aur <code>clarence</code> / <code>Remark a</code> / <code>clarence end</code> inline edit; published rows read-only).</li>
             <li><strong>Last Activity</strong> tab - <strong>SHIPMENTS NOT LIVE OVER THEN 03 DAYS</strong> pivot ab <code>all</code> sheet database se live calculate hota hai (source: <code>all.bin.gz</code> + local add / edit / delete + published overlay; koi static pivot data nahi). Excel pivot format: <code>Count of cn</code>, Row Labels = Column BB main station (blank / #N/A hidden), Column Labels = Column AI l.a rang (<code>4 Days, 5 Days, 6  Days, 7 Days, 8 Days, 9- 10 Days, 11- 13 Days, 14- 15 Days, 15 Days Plus, #N/A</code>), Grand Total. Status <code>CL</code> (closed) aur 0–3 days buckets exclude hain. <strong>Full filters</strong> (Dashboard jaise): search all columns, Status, Origin, Destination, Pick Month, Year, TYPE, Brand, Ageing bucket, Pick Date from/to, Amount min/max, aur <strong>All-column filters</strong> (kisi bhi 71 columns par multi-select values; ek column me multiple values OR, alag columns AND) — pivot, drill-down aur Export CSV sab filtered data par update hote hain; active filter chips removable hain aur Clear filters sab reset karta hai. Station search box se stations filter karein (Grand Total visible stations ke mutabiq update hota hai) aur Export CSV se current pivot download karein. Kisi bhi station, bucket cell ya Grand Total par click karne se underlying live rows usi drill-down modal me khulte hain (status, Last Activity, l.a rang, clarence / Remark a / clarence end inline edit, paging + CSV download; published rows read-only). Local edits / add / delete aur reset par pivot foran live update hota hai.</li>
+            <li><strong>Logistics COD</strong> tab - Cash on Delivery ke tamam live reports aur tables: 8 KPI cards (Total COD Shipments, Total COD Amount, Deposit Received, Outstanding COD, Collection %, Avg COD / Shipment, Delivered DV, Deposit Rows), <strong>COD Pivot (Main Station × Pick Month)</strong> with COD Amount / Deposit / Outstanding / Shipments toggle, Station-wise COD Summary, Monthly COD Report, Status-wise COD Summary, Brand-wise COD Summary, Ageing-wise COD Summary, Top Origins / Destinations / Couriers, aur Top Outstanding COD Stations. COD Amount = Column K <code>Amount</code>, Deposit Received = Column L <code>Deposit Received</code>, Outstanding = Amount − Deposit, Collection % = Deposit ÷ COD. <strong>Full filters</strong> (Dashboard jaise): search all columns, Status, Origin, Destination, Pick Month, Year, TYPE, Brand, Ageing bucket, Pick Date from/to, COD Amount min/max, aur All-column filters — sab KPI / pivot / tables / drill-down / CSV par apply hote hain; active filter chips removable aur Clear filters sab reset karta hai. Har KPI, pivot cell / row / Grand Total, aur table cell clickable hai — click karne par underlying live rows usi drill-down modal me khulte hain (paging, CSV download, <code>clarence</code> / <code>Remark a</code> / <code>clarence end</code> inline edit; published rows read-only). Har table aur pivot ka apna <strong>Export CSV</strong> button hai. Local edits / add / delete aur reset par reports foran live update hoti hain.</li>
             <li>Data static files se load hota hai (GitHub Pages) - koi server ya login required nahi.</li>
           </ul>
         </article>
@@ -540,6 +542,235 @@
             Count of cn · Row Labels = Column BB main station · Column Labels = Column AI l.a rang (4 Days se 15 Days Plus + #N/A; 0–3 days excluded) · status CL (closed) excluded · kisi bhi value / station / Grand Total par click karein us ke underlying live rows dekhne ke liye (paging, CSV download, inline edit).
           </p>
         </article>
+      </section>
+
+      <!-- ================= LOGISTICS COD VIEW ================= -->
+      <section class="view" id="view-logisticscod">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Logistics COD — Cash on Delivery Reports &amp; Tables</h2>
+              <p class="muted">Live <strong>all</strong> sheet database se calculate (local add / edit / delete + published overlay shamil) — <span id="codMeta">loading…</span></p>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-sm" id="codRefreshBtn" type="button">↻ Refresh</button>
+            </div>
+          </div>
+          <div class="dash-filters" id="codFilters">
+            <div class="dash-f-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+              <input type="search" id="codSearch" class="input" autocomplete="off" placeholder="Search all columns… CN, consignee, city, courier, status, remarks" />
+            </div>
+            <div class="ms" id="codFStatus"></div>
+            <div class="ms" id="codFOrigin"></div>
+            <div class="ms" id="codFDest"></div>
+            <div class="ms" id="codFMonth"></div>
+            <div class="ms" id="codFYear"></div>
+            <div class="ms" id="codFType"></div>
+            <div class="ms" id="codFBrand"></div>
+            <div class="ms" id="codFAgeing"></div>
+          </div>
+          <div class="dash-filters dash-filters-2">
+            <label class="dash-date">Pick Date from
+              <input type="date" id="codFFrom" class="input input-sm" />
+            </label>
+            <label class="dash-date">to
+              <input type="date" id="codFTo" class="input input-sm" />
+            </label>
+            <label class="dash-date">COD Amount ≥
+              <input type="number" id="codFMinAmt" class="input input-sm" min="0" step="any" placeholder="0" />
+            </label>
+            <label class="dash-date">COD Amount ≤
+              <input type="number" id="codFMaxAmt" class="input input-sm" min="0" step="any" placeholder="any" />
+            </label>
+            <button class="btn btn-sm btn-ghost" id="codClearBtn" type="button">Clear filters</button>
+          </div>
+          <div class="dash-col-filters" id="codColFiltersWrap">
+            <div class="dash-col-bar">
+              <span class="dash-col-title">All-column filters</span>
+              <select id="codColSelect" class="input input-sm" title="Choose any column to filter"><option value="">Choose any column…</option></select>
+              <button class="btn btn-sm" id="codColAddBtn" type="button">+ Add column filter</button>
+              <span class="muted dash-col-hint">Kisi bhi column par multi-select — ek column me multiple values (OR), alag columns (AND).</span>
+            </div>
+            <div class="dash-col-list" id="codColFilters" hidden></div>
+          </div>
+          <div class="chips" id="codChips" hidden></div>
+          <p class="muted dash-filtered-info" id="codFilteredInfo"></p>
+        </article>
+
+        <div class="kpis dash-kpis cod-kpis" id="codKpis"></div>
+
+        <article class="card dash-card dash-pivot-card">
+          <div class="card-head">
+            <div>
+              <h2>COD Pivot — Main Station × Pick Month</h2>
+              <p class="muted" id="codPivotNote">Excel pivot format · COD Amount · Row Labels = Column BB main station · Column Labels = Column R Pick Month</p>
+            </div>
+            <div class="card-actions">
+              <div class="dash-toggle-group" role="group" aria-label="COD pivot metric">
+                <button type="button" class="dash-toggle active" data-cod-metric="amt">COD Amount</button>
+                <button type="button" class="dash-toggle" data-cod-metric="dep">Deposit</button>
+                <button type="button" class="dash-toggle" data-cod-metric="out">Outstanding</button>
+                <button type="button" class="dash-toggle" data-cod-metric="n">Shipments</button>
+              </div>
+              <button class="btn btn-sm btn-ghost" type="button" data-cod-export="pivot">Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap dash-pivot-wrap">
+            <table class="dash-pivot-table" id="codPivotTable" aria-label="Logistics COD pivot table">
+              <thead id="codPivotHead"></thead>
+              <tbody id="codPivotBody">
+                <tr><td class="muted" style="padding:18px;text-align:center;">Loading…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted" id="codPivotFootnote" style="margin-top:10px;font-size:12px;">
+            COD Amount = Column K · Deposit Received = Column L · Outstanding = Amount − Deposit · kisi bhi cell / row / column / Grand Total par click karein us ke underlying live rows dekhne ke liye (paging, CSV download, inline edit).
+          </p>
+        </article>
+
+        <article class="card dash-card">
+          <div class="card-head">
+            <div>
+              <h2>Station-wise COD Summary</h2>
+              <p class="muted">Column BB main station · shipments, COD amount, deposit received, outstanding, collection %, delivered / return / closed</p>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-sm btn-ghost" type="button" data-cod-export="station">Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap dash-table-wrap">
+            <table class="cod-table" id="codStationTable" aria-label="Station-wise COD summary"></table>
+          </div>
+        </article>
+
+        <div class="dash-grid dash-grid-2">
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Monthly COD Report</h2>
+                <p class="muted">Column R Pick Month · shipments, COD amount, deposit, outstanding, collection %</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-cod-export="month">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="cod-table" id="codMonthTable" aria-label="Monthly COD report"></table>
+            </div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Status-wise COD Summary</h2>
+                <p class="muted">Column P status · shipments, share, COD amount, deposit, outstanding, collection %</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-cod-export="status">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="cod-table" id="codStatusTable" aria-label="Status-wise COD summary"></table>
+            </div>
+          </article>
+        </div>
+
+        <div class="dash-grid dash-grid-2">
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Brand-wise COD Summary</h2>
+                <p class="muted">Column O BRAND · shipments, COD amount, deposit, outstanding, collection %</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-cod-export="brand">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="cod-table" id="codBrandTable" aria-label="Brand-wise COD summary"></table>
+            </div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Ageing-wise COD Summary</h2>
+                <p class="muted">Column T ageing buckets · shipments, COD amount, deposit, outstanding, collection %</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-cod-export="ageing">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="cod-table" id="codAgeingTable" aria-label="Ageing-wise COD summary"></table>
+            </div>
+          </article>
+        </div>
+
+        <div class="dash-grid dash-grid-2">
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Top Origins by COD</h2>
+                <p class="muted" id="codOriginNote">Column F Origin · top 20 by COD amount</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-cod-export="origin">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="cod-table" id="codOriginTable" aria-label="Top origins by COD"></table>
+            </div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Top Destinations by COD</h2>
+                <p class="muted" id="codDestNote">Column G Destination · top 20 by COD amount</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-cod-export="destination">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="cod-table" id="codDestTable" aria-label="Top destinations by COD"></table>
+            </div>
+          </article>
+        </div>
+
+        <div class="dash-grid dash-grid-2">
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Top Couriers by COD</h2>
+                <p class="muted" id="codCourierNote">Column Z Courier · top 15 by COD amount</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-cod-export="courier">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="cod-table" id="codCourierTable" aria-label="Top couriers by COD"></table>
+            </div>
+          </article>
+
+          <article class="card dash-card">
+            <div class="card-head">
+              <div>
+                <h2>Top Outstanding COD Stations</h2>
+                <p class="muted">Column BB main station · top 15 by outstanding (Amount − Deposit Received)</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-cod-export="outstanding">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-wrap dash-table-wrap">
+              <table class="cod-table" id="codOutstandingTable" aria-label="Top outstanding COD stations"></table>
+            </div>
+          </article>
+        </div>
       </section>
     </div>
   </main>
@@ -799,12 +1030,13 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=22"></script>
-  <script src="js/formulas.js?v=22"></script>
-  <script src="js/last_activity.js?v=22"></script>
-  <script src="js/multiselect.js?v=22"></script>
-  <script src="js/publish.js?v=22"></script>
-  <script src="js/app.js?v=22"></script>
-  <script src="js/dashboard.js?v=22"></script>
+  <script src="js/engine.js?v=23"></script>
+  <script src="js/formulas.js?v=23"></script>
+  <script src="js/last_activity.js?v=23"></script>
+  <script src="js/logistics_cod.js?v=23"></script>
+  <script src="js/multiselect.js?v=23"></script>
+  <script src="js/publish.js?v=23"></script>
+  <script src="js/app.js?v=23"></script>
+  <script src="js/dashboard.js?v=23"></script>
 </body>
 </html>

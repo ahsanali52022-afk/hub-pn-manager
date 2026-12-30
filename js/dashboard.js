@@ -134,6 +134,8 @@
     { x: "H", label: "Consignee", cls: "" },
     { x: "J", label: "Booking Date", cls: "" },
     { x: "K", label: "Amount", cls: "num" },
+    { x: "L", label: "Deposit Received", cls: "num" },
+    { x: "O", label: "BRAND", cls: "" },
     { x: "T", label: "ageing", cls: "num" },
     { x: "Z", label: "Courier", cls: "" },
   ];
@@ -1793,7 +1795,7 @@
         const lockedRow = engine.isPublishedLocal && engine.isPublishedLocal(ref);
         html += `<tr>` + cols.map((c) => {
           let v = c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "";
-          if (c.x === "K" && v !== "" && Number.isFinite(Number(v))) v = fmtInt(Number(v));
+          if ((c.x === "K" || c.x === "L") && v !== "" && Number.isFinite(Number(v))) v = fmtInt(Number(v));
           if (c.edit && !lockedRow) {
             const edCls = pivotCellEdited(engine, ref, c.c) ? " drill-edited" : "";
             return `<td class="${c.cls} drill-edit${edCls}" data-edit-col="${c.c}" data-ref="${ref}" ` +
@@ -2342,7 +2344,7 @@
   window.HubDashboard = {
     show, refresh, computeData, buildFilteredRefs, resolvePivotYear,
     freshFilters, normValues, columnOptions, columnFilterName, ageingOptions, ageingLabel,
-    pivotCellRefs, openPivotDrill, openValueDrill, openTableDrill, closePivotDrill,
+    pivotCellRefs, openPivotDrill, openValueDrill, openTableDrill, openRowsDrill, closePivotDrill,
     computeLastActivityPivot, lastActivityCellRefs, openLastActivityDrill,
     renderPivotDrill, downloadPivotDrillCsv,
     getDrill: () => drill,

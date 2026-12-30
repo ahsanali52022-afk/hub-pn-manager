@@ -1133,6 +1133,10 @@
     if (laView && laView.classList.contains("active") && window.HubLastActivity) {
       window.HubLastActivity.refresh();
     }
+    const codView = document.getElementById("view-logisticscod");
+    if (codView && codView.classList.contains("active") && window.HubLogisticsCOD) {
+      window.HubLogisticsCOD.refresh();
+    }
   }
 
   /* Called by other views (e.g. dashboard drill-down inline edit) after they
@@ -2208,6 +2212,7 @@
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
     if (view === "dashboard" && window.HubDashboard) window.HubDashboard.show();
     if (view === "lastactivity" && window.HubLastActivity) window.HubLastActivity.show();
+    if (view === "logisticscod" && window.HubLogisticsCOD) window.HubLogisticsCOD.show();
   }
 
   function bindEvents() {

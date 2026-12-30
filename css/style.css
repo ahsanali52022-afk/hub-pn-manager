@@ -921,6 +921,7 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
 .ms-remove:hover { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; }
 .dash-kpis { grid-template-columns: repeat(6, 1fr); }
 .dash-kpi .kpi-value { font-size: 22px; }
+.cod-kpis { grid-template-columns: repeat(4, 1fr); }
 .dash-grid { display: grid; gap: 16px; margin-bottom: 16px; align-items: stretch; }
 .dash-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dash-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -972,6 +973,17 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
 .dash-status-table th { background: #f8fafc; font-weight: 700; color: #475569; position: sticky; top: 0; z-index: 1; }
 .dash-status-table td.num, .dash-status-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .dash-status-table tbody tr:last-child td { font-weight: 750; background: #f8fafc; border-top: 2px solid var(--line-strong); border-bottom: 0; position: sticky; bottom: 0; }
+
+/* Logistics COD report tables */
+.cod-table { width: 100%; border-collapse: collapse; }
+.cod-table th, .cod-table td { padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12.5px; text-align: left; white-space: nowrap; }
+.cod-table th { background: #f8fafc; font-weight: 700; color: #475569; position: sticky; top: 0; z-index: 1; }
+.cod-table td.num, .cod-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.cod-table tbody tr:hover td { background: #eff6ff; }
+.cod-table tr.cod-total-row td { font-weight: 750; background: #f8fafc; border-top: 2px solid var(--line-strong); border-bottom: 0; position: sticky; bottom: 0; }
+.cod-table .cod-click { cursor: pointer; }
+.cod-table .cod-click:hover { background: #dbeafe !important; color: #1e3a8a; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.cod-table tr.cod-total-row .cod-click:hover { background: #c7d2fe !important; }
 .sdot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 7px; vertical-align: 1px; }
 
 /* INPROCESS COD DATA pivot table */
