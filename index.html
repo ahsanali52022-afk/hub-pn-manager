@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=21" />
+  <link rel="stylesheet" href="css/style.css?v=22" />
 </head>
 <body>
   <header class="topbar">
@@ -66,8 +66,8 @@
           <div class="toolbar2">
             <div class="actions">
               <button class="btn btn-primary" id="addRowBtn">+ Add Row</button>
-              <button class="btn" id="bulkAddBtn">⇪ Bulk Add from File</button>
-              <button class="btn" id="importBtn">⇅ Import / Update</button>
+              <button class="btn" id="bulkAddBtn" title="File se nayi rows import karein (existing CN skip honge)">⇪ Import Data</button>
+              <button class="btn" id="importBtn" title="File se existing rows ko update karein (nayi rows add nahi hongi)">✎ Update Data</button>
               <button class="btn" id="exportBtn">⇩ Export</button>
               <button class="btn" id="dedupeBtn" title="Kisi column ki duplicate values wali extra rows remove karein">⧉ Remove Duplicates</button>
             </div>
@@ -312,36 +312,37 @@
           <article class="card">
             <div class="card-head">
               <div>
-                <h2>Bulk Add from File</h2>
-                <p class="muted">CSV, Excel (.xlsx/.xls) ya JSON file se naye records ek sath (bulk) add karein.</p>
+                <h2>Import Data (New Rows)</h2>
+                <p class="muted">CSV, Excel (.xlsx/.xls) ya JSON file se naye records ek sath import (add) karein.</p>
               </div>
             </div>
             <div class="btn-row">
-              <button class="btn btn-primary" id="bulkAddBtn2">Choose File &amp; Bulk Add</button>
+              <button class="btn btn-primary" id="bulkAddBtn2">Choose File &amp; Import Data</button>
             </div>
             <ul class="info-list">
-              <li>File ke rows table me <strong>naye records</strong> ke tor par add hote hain.</li>
+              <li><strong>Import Data</strong> sirf nayi rows add karta hai — existing rows ko update nahi karta.</li>
               <li><strong>Duplicate CN skip:</strong> jis row ka CN (column B) pehle se table me maujood hai — ya file me dobara aata hai — wo row automatically skip ho jati hai; sirf nayi CNs add hoti hain. (Bina CN wali rows add hoti hain.)</li>
               <li>Headers auto-detect hote hain; import se pehle column mapping check / change kar sakte hain.</li>
               <li><strong>Formula columns</strong> (ƒ) import file se ignore hote hain — naye rows ki tamam 30 formulas (incl. <code>D</code>, <code>E</code>, <code>AT</code>, <code>BH</code>, <code>BP</code>, <code>BQ</code>) save/import ke foran baad live calculate aur persist hoti hain.</li>
-              <li>Bulk add ke baad <strong>Export</strong> se backup zaroor le lein.</li>
+              <li>Existing rows update karne ke liye alag <strong>Update Data</strong> card use karein. Import ke baad <strong>Export</strong> se backup zaroor le lein.</li>
             </ul>
           </article>
 
           <article class="card">
             <div class="card-head">
               <div>
-                <h2>Import &amp; Update</h2>
-                <p class="muted">File ke records ko CN ke mutabiq existing rows me update karein, naye CN add karein.</p>
+                <h2>Update Data (Existing Rows)</h2>
+                <p class="muted">File ke records se existing rows ko bulk update karein — nayi rows add nahi hongi.</p>
               </div>
             </div>
             <div class="btn-row">
-              <button class="btn btn-primary" id="importBtn2">Choose File &amp; Import</button>
+              <button class="btn btn-primary" id="importBtn2">Choose File &amp; Update Data</button>
             </div>
             <ul class="info-list">
-              <li>Matching CN wali rows update hoti hain, baqi nayi rows add hoti hain.</li>
-              <li>Import mode me "Only update existing rows" bhi choose kar sakte hain.</li>
-              <li><strong>Formula columns</strong> (ƒ) base rows ke liye ignore hote hain (locked formula cells); naye / local rows ki formulas khud recalculate hoti hain.</li>
+              <li><strong>Update Data</strong> sirf existing rows update karta hai — file ka match column (default CN) choose karein.</li>
+              <li>Jo rows kisi existing row se match nahi karti wo <strong>skip</strong> ho jati hain; koi nayi row add nahi hoti (naye records ke liye <strong>Import Data</strong> use karein).</li>
+              <li>Options: "Empty cells in file do not overwrite existing values" aur "Auto-fill empty index column (A)".</li>
+              <li><strong>Formula columns</strong> (ƒ) base rows ke liye ignore hote hain (locked formula cells); local rows ki formulas khud recalculate hoti hain.</li>
               <li>CSV, Excel aur JSON (.json) teeno formats supported hain.</li>
             </ul>
           </article>
@@ -406,8 +407,8 @@
             <li><strong>Search</strong> works across all columns at once; combine multiple words (all words must match, in any column). Table ke quick dropdowns aur <em>Column filters</em> row me har filter <strong>multi-select</strong> hai (value picker me search + checkboxes) — ek column me multiple values OR, alag columns AND. <em>Column filters</em> button dabane par har column header ke neeche us column ka multi-select filter khul jata hai.</li>
             <li><strong>Click any column header</strong> to sort (ascending / descending). Horizontal scroll karein — pehle columns screen par fix rehte hain.</li>
             <li><strong>Click any table value</strong> — kisi bhi row ki kisi bhi cell par click karne se us row ka poora data row modal me khul jata hai. Wahan se saare editable columns (jaise <code>clarence</code>, <code>Remark a</code>, <code>clarence end</code>) edit kar ke Save karein; Edit / Del buttons bhi kaam karte hain.</li>
-            <li><strong>Add Row</strong> / <strong>Edit</strong> / <strong>Delete</strong> local changes hain; <strong>Bulk Add from File</strong> se CSV / Excel / JSON ke records ek sath add hote hain. Bulk Add me jo CN (column B) pehle se table me maujood hai ya file ke andar duplicate hai, wo rows skip ho jati hain — result me added aur skipped rows ki ginti dikhti hai.</li>
-            <li><strong>Import &amp; Update</strong> file ke CN ko existing rows se match kar ke update karta hai aur naye CN add karta hai.</li>
+            <li><strong>Add Row</strong> / <strong>Edit</strong> / <strong>Delete</strong> local changes hain; <strong>Import Data</strong> se CSV / Excel / JSON ke naye records ek sath import (add) hote hain. Import Data me jo CN (column B) pehle se table me maujood hai ya file ke andar duplicate hai, wo rows skip ho jati hain — result me imported aur skipped rows ki ginti dikhti hai; existing rows update nahi hoti.</li>
+            <li><strong>Update Data</strong> file ke records ko selectable match column (default CN) se existing rows me match kar ke bulk update karta hai — sirf matching rows update hoti hain, unmatched rows skip ho jati hain aur koi nayi row add nahi hoti (naye records ke liye alag <strong>Import Data</strong> use karein).</li>
             <li><strong>Remove Duplicates (by column)</strong> — Table toolbar me <strong>⧉ Remove Duplicates</strong> button. Kisi bhi column (default CN) ko choose karein, scope <strong>Poora table</strong> ya <strong>Current filtered result</strong> select karein, aur optional <strong>(blank) values</strong> ko bhi duplicate samjhein. Har value ki <strong>pehli row</strong> rehti hai (trim + case-insensitive match), baqi duplicate rows local delete hoti hain; preview me top duplicate groups, delete hone wali rows aur protected published rows ki ginti dikhti hai. Published (read-only) rows kabhi delete nahi hoti. Ye delete <strong>Reset local changes</strong> se reversible hai jab tak publish na karein; publish ke baad permanent shared delete ban jati hai.</li>
             <li><strong>Export</strong> - CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup. Bari files native <strong>Save As</strong> dialog ke zariye stream ho kar disk par save hoti hain; picker support na hone par normal download fallback chalta hai.</li>
             <li><strong>Live Excel formulas</strong> — <code>C, D, E, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, BB, BC, BD, BE, BF</code> har row par live calculate hote hain; <code>AT, BH, BP, BQ</code> base sheet ki formula rows par live hain aur naye / local rows par hamesha auto calculate hote hain. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. <span id="helpFormulaStatus" class="muted">loading…</span></li>
@@ -574,7 +575,7 @@
   <div class="modal-backdrop" id="importModal" hidden>
     <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="importTitle">
       <div class="modal-head">
-        <h3 id="importTitle">Bulk Add from File</h3>
+        <h3 id="importTitle">Import Data from File</h3>
         <button class="icon-btn" id="importClose" aria-label="Close">✕</button>
       </div>
       <div class="modal-body modal-scroll">
@@ -596,7 +597,7 @@
           <label class="check" id="importMatchWrap"><span>Match existing rows by</span>
             <select id="importMatchCol" class="input input-sm"></select>
           </label>
-          <label class="check" id="importNoNewWrap"><input type="checkbox" id="importNoNew" /> Only update existing rows (skip new rows)</label>
+          <label class="check" id="importNoNewWrap" hidden><input type="checkbox" id="importNoNew" checked /> Only update existing rows (skip new rows)</label>
           <label class="check" id="importKeepEmptyWrap"><input type="checkbox" id="importKeepEmpty" checked /> Empty cells in file do not overwrite existing values</label>
           <label class="check" id="importAutoIndexWrap"><input type="checkbox" id="importAutoIndex" checked /> Auto-fill empty index column (A)</label>
         </div>
@@ -798,12 +799,12 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=21"></script>
-  <script src="js/formulas.js?v=21"></script>
-  <script src="js/last_activity.js?v=21"></script>
-  <script src="js/multiselect.js?v=21"></script>
-  <script src="js/publish.js?v=21"></script>
-  <script src="js/app.js?v=21"></script>
-  <script src="js/dashboard.js?v=21"></script>
+  <script src="js/engine.js?v=22"></script>
+  <script src="js/formulas.js?v=22"></script>
+  <script src="js/last_activity.js?v=22"></script>
+  <script src="js/multiselect.js?v=22"></script>
+  <script src="js/publish.js?v=22"></script>
+  <script src="js/app.js?v=22"></script>
+  <script src="js/dashboard.js?v=22"></script>
 </body>
 </html>

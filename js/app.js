@@ -1394,18 +1394,18 @@
     imp.sheetName = "";
 
     const upsert = imp.mode === "upsert";
-    $("importTitle").textContent = upsert ? "Import & Update from File" : "Bulk Add from File";
+    $("importTitle").textContent = upsert ? "Update Data from File" : "Import Data from File";
     $("importModeDesc").textContent = upsert
-      ? "File ke rows match column (default CN) se existing rows se match honge: matching rows update hongi aur naye rows add honge. Aap chahein to 'Only update existing rows' bhi choose kar sakte hain."
-      : "File ke rows table me naye local records ke tor par add honge — lekin agar CN (column B) pehle se table me maujood hai ya file me dobara aata hai to wo row skip ho jayegi. File choose karein — CSV, TSV, Excel (.xlsx / .xls) ya JSON.";
-    $("importGoBtn").textContent = upsert ? "Import Rows" : "Add Rows";
+      ? "File ke rows match column (default CN) se existing rows se match honge aur sirf matching rows update hongi. Jo rows match nahi karti wo skip ho jayengi — koi nayi row add nahi hogi. Naye records ke liye 'Import Data' use karein."
+      : "File ke rows table me naye records ke tor par import (add) honge — existing rows update nahi hongi. Agar CN (column B) pehle se table me maujood hai ya file me dobara aata hai to wo row skip ho jayegi. File choose karein — CSV, TSV, Excel (.xlsx / .xls) ya JSON.";
+    $("importGoBtn").textContent = upsert ? "Update Rows" : "Import Rows";
     $("importGoBtn").disabled = true;
     $("importHeader").checked = true;
-    $("importNoNew").checked = false;
+    $("importNoNew").checked = true;
     $("importKeepEmpty").checked = true;
     $("importAutoIndex").checked = true;
     $("importMatchWrap").hidden = !upsert;
-    $("importNoNewWrap").hidden = !upsert;
+    $("importNoNewWrap").hidden = true;
     $("importKeepEmptyWrap").hidden = !upsert;
     $("importAutoIndexWrap").hidden = false;
     $("importMatchCol").value = String(IDX.cn >= 0 ? IDX.cn : 0);
@@ -1743,8 +1743,8 @@
     const mapped = mappedCount();
     $("importGoBtn").disabled = !(n > 0 && mapped > 0);
     $("importGoBtn").textContent = imp.mode === "upsert"
-      ? (n ? `Import ${fmtInt(n)} Rows` : "Import Rows")
-      : (n ? `Add ${fmtInt(n)} Rows` : "Add Rows");
+      ? (n ? `Update ${fmtInt(n)} Rows` : "Update Rows")
+      : (n ? `Import ${fmtInt(n)} Rows` : "Import Rows");
   }
 
   async function handleImportFile(file) {
@@ -1813,7 +1813,7 @@
     for (const id of disableIds) $(id).disabled = true;
     $("importProgressWrap").hidden = false;
     setImportProgress(0, 0, n);
-    showImportMsg(`Importing ${fmtInt(n)} rows…`, "");
+    showImportMsg(mode === "upsert" ? `Updating ${fmtInt(n)} rows…` : `Importing ${fmtInt(n)} rows…`, "");
     await tick();
     try {
       const list = buildImportList();
@@ -1823,13 +1823,17 @@
         const res = await engine.upsertRows(list, {
           matchCol: Number($("importMatchCol").value),
           keepEmpty: $("importKeepEmpty").checked,
-          onlyExisting: $("importNoNew").checked,
+          onlyExisting: true,
           autoIndex: $("importAutoIndex").checked,
           onProgress: (f, d, t) => setImportProgress(f, d || 0, t || n),
         });
-        msg = `Import complete — ${fmtInt(res.updated)} updated, ${fmtInt(res.added)} added, ${fmtInt(res.skipped)} skipped` +
-          (res.unchanged ? `, ${fmtInt(res.unchanged)} unchanged` : "") + ".";
-        toast(`Import complete ✓ — ${fmtInt(res.updated)} updated, ${fmtInt(res.added)} added`);
+        const skipped = res.skipped || 0;
+        const unchanged = res.unchanged || 0;
+        msg = `Update complete — ${fmtInt(res.updated)} rows updated` +
+          (unchanged ? `, ${fmtInt(unchanged)} unchanged` : "") +
+          (skipped ? `, ${fmtInt(skipped)} skipped (match nahi mila)` : "") + ".";
+        if (!res.updated && skipped) msgCls = "warn";
+        toast(`Update complete ✓ — ${fmtInt(res.updated)} updated` + (skipped ? ` · ${fmtInt(skipped)} skipped` : ""));
       } else {
         const res = await engine.bulkAdd(list, {
           autoIndex: $("importAutoIndex").checked,
@@ -1839,11 +1843,11 @@
         });
         const skipped = res.skipped || 0;
         if (res.added > 0) {
-          msg = `${fmtInt(res.added)} rows bulk add ho gaye ✓` +
+          msg = `${fmtInt(res.added)} new rows imported ✓` +
             (skipped ? ` · ${fmtInt(skipped)} rows skipped (CN pehle se table me hai ya file me duplicate hai)` : "");
-          toast(`${fmtInt(res.added)} rows added ✓` + (skipped ? ` · ${fmtInt(skipped)} skipped` : ""));
+          toast(`${fmtInt(res.added)} new rows imported ✓` + (skipped ? ` · ${fmtInt(skipped)} skipped` : ""));
         } else {
-          msg = `Koi nayi row add nahi hui — ${fmtInt(skipped)} rows skipped (CN pehle se table me hai ya file me duplicate hai).`;
+          msg = `Koi nayi row import nahi hui — ${fmtInt(skipped)} rows skipped (CN pehle se table me hai ya file me duplicate hai). Existing rows update karne ke liye 'Update Data' use karein.`;
           msgCls = "warn";
           toast(`${fmtInt(skipped)} rows skipped — CN already exists`);
         }
@@ -1868,7 +1872,7 @@
       refreshQuickSelects();
       datalistsDirty = true;
       applyFilters({ resetPage: true });
-      $("importGoBtn").textContent = mode === "upsert" ? "Import Rows" : "Add Rows";
+      $("importGoBtn").textContent = mode === "upsert" ? "Update Rows" : "Import Rows";
     } catch (err) {
       console.error(err);
       showImportMsg("Import fail ho gaya: " + err.message, "err");
@@ -2153,7 +2157,7 @@
       setExportProgress(1, "Complete ✓");
       if (mode === "file") {
         if (ext === "json") {
-          showExportMsg(`JSON backup save ho gaya: ${outName} (${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}). Isay "Import & Update" se dobara import kar sakte hain.`, "ok");
+          showExportMsg(`JSON backup save ho gaya: ${outName} (${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}). Isay "Import Data" / "Update Data" se dobara import kar sakte hain.`, "ok");
           toast("JSON export complete ✓");
         } else if (ext === "xlsx") {
           if (r.truncated > 0) {
@@ -2171,7 +2175,7 @@
       } else {
         downloadBlob(saved.blob, filename);
         if (ext === "json") {
-          showExportMsg(`JSON backup download ho gaya — ${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}. Isay "Import & Update" se dobara import kar sakte hain.`, "ok");
+          showExportMsg(`JSON backup download ho gaya — ${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}. Isay "Import Data" / "Update Data" se dobara import kar sakte hain.`, "ok");
           toast("JSON export complete ✓");
         } else if (ext === "xlsx") {
           if (r.truncated > 0) {
