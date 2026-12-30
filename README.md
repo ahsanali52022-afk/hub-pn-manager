@@ -15,6 +15,7 @@ Aap ke add / edit / delete personal changes pehle browser ki IndexedDB me save h
 4. Commit ke baad app raw.githubusercontent.com par naya `publishedAt` aane tak wait karta hai, phir aap ke personal local changes clear kar ke page reload karta hai — naya overlay sab visitors ko dikhne lagta hai.
 
 Notes:
+- Agar token permission error (403) aaye to Publish modal me **Download changes** button se local changes ki JSON patch file (`hubpn-local-changes-*.json`) save karein; admin usay `data/published.json` me merge kar ke live kar sakta hai.
 - Token sirf `api.github.com` par bheja jata hai. "Remember token" tick karne par hi woh isi browser ke `localStorage` (`hubpn_publish_token`) me save hota hai — shared PC par tick na karein.
 - Published added rows table me 🔒 **Published** lock ke sath purple highlight me aati hain aur **read-only** hoti hain (edit / delete nahi ho sakti; dashboard drill-down me bhi edit locked hai).
 - Reset local changes aap ke personal changes clear karta hai magar published (shared) additions / deletes barqarar rehte hain.

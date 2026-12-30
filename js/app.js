@@ -954,7 +954,7 @@
   }
   function setPublishBusyUi(busy) {
     publishBusy = !!busy;
-    for (const id of ["publishToken", "publishRemember", "publishMessage", "publishClose", "publishCancel"]) {
+    for (const id of ["publishToken", "publishRemember", "publishMessage", "publishClose", "publishCancel", "publishDownloadBtn"]) {
       const el = $(id);
       if (el) el.disabled = publishBusy;
     }
@@ -989,6 +989,32 @@
   function closePublishModal() {
     if (publishBusy) return;
     closeModal($("publishModal"));
+  }
+  function downloadLocalChangesFile() {
+    const s = engine.changeSummary();
+    if ((s.added + s.edited + s.deleted) === 0) {
+      showPublishMsg("Download karne ke liye koi local change nahi hai.", "err");
+      return;
+    }
+    const patch = engine.collectLocalPatch();
+    const out = {
+      version: 1,
+      publishedAt: new Date().toISOString(),
+      baseRows: patch.baseRows,
+      added: patch.added,
+      edits: patch.edits,
+      deleted: patch.deleted,
+    };
+    const now = new Date();
+    const pad = (x) => String(x).padStart(2, "0");
+    const name = "hubpn-local-changes-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) +
+      "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + ".json";
+    downloadBlob(new Blob([JSON.stringify(out)], { type: "application/json;charset=utf-8" }), name);
+    showPublishMsg(
+      "Changes file download ho gayi: " + name + " (+" + fmtInt(s.added) + " added, " +
+      fmtInt(s.edited) + " edited, " + fmtInt(s.deleted) + " deleted). Isay admin ko dein ya Downloads folder me rakhein.",
+      "ok"
+    );
   }
   async function runPublish() {
     if (publishBusy) return;
@@ -2179,6 +2205,7 @@
     $("publishClose").addEventListener("click", closePublishModal);
     $("publishCancel").addEventListener("click", closePublishModal);
     $("publishGoBtn").addEventListener("click", runPublish);
+  $("publishDownloadBtn").addEventListener("click", downloadLocalChangesFile);
     for (const id of ["publishToken", "publishMessage"]) {
       const el = $(id);
       if (el) el.addEventListener("keydown", (e) => {

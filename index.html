@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=18" />
+  <link rel="stylesheet" href="css/style.css?v=19" />
 </head>
 <body>
   <header class="topbar">
@@ -628,7 +628,7 @@
         <button class="icon-btn" id="publishClose" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
-        <p class="hint">Yeh aap ke personal local changes ko <code>data/published.json</code> me GitHub par commit karega — phir tamam visitors ko live site par nazar aayenge. Publish ke baad aap ke personal changes clear ho jayenge; published added rows read-only rahengi.</p>
+        <p class="hint">Yeh aap ke personal local changes ko <code>data/published.json</code> me GitHub par commit karega — phir tamam visitors ko live site par nazar aayenge. Publish ke baad aap ke personal changes clear ho jayenge; published added rows read-only rahengi. Agar token permission error aaye to <strong>Download changes</strong> se changes file save karein — admin usay live data me merge kar sakta hai.</p>
         <div class="publish-summary" id="publishSummary"></div>
         <div class="form-block">
           <label for="publishToken" class="pub-label">GitHub Fine-grained Token</label>
@@ -647,6 +647,7 @@
         <div id="publishMsg" class="msg"></div>
       </div>
       <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="publishDownloadBtn" title="Local changes ko JSON file me download karein (admin live merge ke liye)">⬇ Download changes</button>
         <button type="button" class="btn btn-ghost" id="publishCancel">Cancel</button>
         <button type="button" class="btn btn-publish" id="publishGoBtn">Publish to Live Site</button>
       </div>
@@ -715,13 +716,13 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=18"></script>
-  <script src="js/formulas.js?v=18"></script>
-  <script src="data/last_activity.js?v=18"></script>
-  <script src="js/last_activity.js?v=18"></script>
-  <script src="js/multiselect.js?v=18"></script>
-  <script src="js/publish.js?v=18"></script>
-  <script src="js/app.js?v=18"></script>
-  <script src="js/dashboard.js?v=18"></script>
+  <script src="js/engine.js?v=19"></script>
+  <script src="js/formulas.js?v=19"></script>
+  <script src="data/last_activity.js?v=19"></script>
+  <script src="js/last_activity.js?v=19"></script>
+  <script src="js/multiselect.js?v=19"></script>
+  <script src="js/publish.js?v=19"></script>
+  <script src="js/app.js?v=19"></script>
+  <script src="js/dashboard.js?v=19"></script>
 </body>
 </html>
