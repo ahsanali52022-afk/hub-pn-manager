@@ -33,11 +33,11 @@ It is also the **14th workspace card** on the Logistic Bhubtian Operations Hub
 - **Publish (shared updates)** — merges the member's working copy into the shared **published overlay** stored in the database (`POST /api/hub-pn/publish`). Everyone sees published rows/edits/deletes; published additions are read-only and survive Reset. No GitHub token needed any more.
 - **Full Data Dashboard** — KPI cards, status donut, monthly trend, Top origins / destinations / brands / couriers, ageing buckets, status details, fill rates, **INPROCESS COD DATA** pivot; every value is clickable for drill-down with paging, CSV download and inline `clarence` / `Remark a` / `clarence end` editing.
 - **Last Activity tab** — `SHIPMENTS NOT LIVE OVER THEN 03 DAYS` pivot live from the database (search, CSV export, drill-down).
-- **Settings (administrators only)** — **Leopards portal username & password** (`/hub-pn/settings`):
-  - Portal URL (default `https://leopardsweb.com/leop/`), Username (email), Password.
-  - Password is **encrypted at rest** (`enc:` + Laravel `Crypt`, application key) and never returned to the browser — only a `password saved` badge.
-  - Leaving the password blank when saving keeps the previously saved one.
-  - **Test connection** signs in to the Leopards ERP portal with the saved credentials and reports success or the exact error.
+- **Settings (administrators only)** — **Leopards ERP and Leopards ECOM portal logins** (`/hub-pn/settings`):
+  - **Leopards portal login** (ERP, default `https://leopardsweb.com/leop/`) and a separate **Leopards ECOM portal login** slot (ECOM Admin, default `https://ecomadmin.leopardscourier.com/`), each with its own URL, Username and Password.
+  - Both passwords are **encrypted at rest** (`enc:` + Laravel `Crypt`, application key) and never returned to the browser — only a `password saved` badge.
+  - Leaving a password blank when saving keeps the previously saved one for that slot.
+  - **Test connection** signs in to the Leopards ERP portal; **Test ECOM connection** signs in to the Leopards ECOM Admin portal (`POST /api/hub-pn/settings/test-ecom`).
   - Account password change is also available on the same page.
 
 ---
@@ -61,7 +61,7 @@ Laravel API (/api)
   ├─ GET    /hub-pn/state                caller personal working copy
   ├─ PUT    /hub-pn/state                save personal working copy
   ├─ DELETE /hub-pn/state                clear personal working copy
-  └─ GET/PUT /hub-pn/settings, POST /hub-pn/settings/test   (admin only)
+  └─ GET/PUT /hub-pn/settings, POST /hub-pn/settings/test, /settings/test-ecom   (admin only)
         │
         ▼
 SQLite / MySQL: users, settings, hub_pn_states, hub_pn_state_chunks, hub_pn_published, hub_pn_published_chunks, hub_pn_publishes
@@ -175,9 +175,10 @@ All `/api/hub-pn/*` and `/api/auth/*` (except login) routes require
 | GET | `/api/hub-pn/state` | `{ state: { patch, counts, updated_at } \| null, base_rows, published_at }` |
 | PUT | `/api/hub-pn/state` | patch `{ added, edits, deleted }` (max 64 MB / 200k added rows; streamed) |
 | DELETE | `/api/hub-pn/state` | clear working copy |
-| GET | `/api/hub-pn/settings` | admin: `{ portal_url, portal_username, portal_password_set, updated_at }` |
-| PUT | `/api/hub-pn/settings` | admin: `{ portal_url, portal_username, portal_password? }` |
-| POST | `/api/hub-pn/settings/test` | admin: sign in to the Leopards portal with saved creds |
+| GET | `/api/hub-pn/settings` | admin: `{ portal_url, portal_username, portal_password_set, ecom_url, ecom_username, ecom_password_set, updated_at }` |
+| PUT | `/api/hub-pn/settings` | admin: ERP `{ portal_url, portal_username, portal_password? }` and/or ECOM `{ ecom_url, ecom_username, ecom_password? }` |
+| POST | `/api/hub-pn/settings/test` | admin: sign in to the Leopards ERP portal with saved creds |
+| POST | `/api/hub-pn/settings/test-ecom` | admin: sign in to the Leopards ECOM portal with saved creds |
 
 ---
 

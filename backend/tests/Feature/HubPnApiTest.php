@@ -6,7 +6,9 @@ use App\Models\HubPnPublished;
 use App\Models\HubPnState;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\HubPn\EcomPortal;
 use App\Services\HubPn\LeopardsPortal;
+use App\Services\HubPn\SettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
@@ -378,6 +380,7 @@ class HubPnApiTest extends TestCase
             'portal_username' => 'mux@leopardscourier.com',
             'portal_password' => 'secret',
         ])->assertStatus(403);
+        $this->postJson('/api/hub-pn/settings/test-ecom')->assertStatus(403);
 
         $admin = User::factory()->admin()->create();
         Sanctum::actingAs($admin);
@@ -386,7 +389,10 @@ class HubPnApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('portal_url', 'https://leopardsweb.com/leop/')
             ->assertJsonPath('portal_username', '')
-            ->assertJsonPath('portal_password_set', false);
+            ->assertJsonPath('portal_password_set', false)
+            ->assertJsonPath('ecom_url', 'https://ecomadmin.leopardscourier.com')
+            ->assertJsonPath('ecom_username', '')
+            ->assertJsonPath('ecom_password_set', false);
 
         $this->putJson('/api/hub-pn/settings', [
             'portal_url' => 'https://leopardsweb.com/leop',
@@ -411,9 +417,38 @@ class HubPnApiTest extends TestCase
         $this->assertStringStartsWith('enc:', (string) Setting::query()->where('key', 'hubpn_portal_password')->value('value'));
 
         // The portal config decrypts it for the login service.
-        $config = app(\App\Services\HubPn\SettingsService::class)->portalConfig();
+        $config = app(SettingsService::class)->portalConfig();
         $this->assertSame('portal-secret', $config['password']);
         $this->assertSame('mux@leopardscourier.com', $config['username']);
+
+        // A separate ECOM login slot can be saved without touching the ERP login.
+        $this->putJson('/api/hub-pn/settings', [
+            'ecom_url' => 'https://ecomadmin.leopardscourier.com',
+            'ecom_username' => 'ecom-user',
+            'ecom_password' => 'ecom-secret',
+        ])->assertOk()
+            ->assertJsonPath('settings.ecom_url', 'https://ecomadmin.leopardscourier.com/')
+            ->assertJsonPath('settings.ecom_username', 'ecom-user')
+            ->assertJsonPath('settings.ecom_password_set', true)
+            ->assertJsonPath('settings.portal_url', 'https://leopardsweb.com/leop/')
+            ->assertJsonPath('settings.portal_username', 'mux@leopardscourier.com')
+            ->assertJsonPath('settings.portal_password_set', true);
+
+        $storedEcom = Setting::query()->where('key', 'hubpn_ecom_password')->value('value');
+        $this->assertStringStartsWith('enc:', (string) $storedEcom);
+        $this->assertStringNotContainsString('ecom-secret', (string) $storedEcom);
+
+        // Leaving the ECOM password blank keeps the saved one.
+        $this->putJson('/api/hub-pn/settings', [
+            'ecom_url' => 'https://ecomadmin.leopardscourier.com/',
+            'ecom_username' => 'ecom-user',
+            'ecom_password' => '',
+        ])->assertOk()->assertJsonPath('settings.ecom_password_set', true);
+
+        $ecomConfig = app(SettingsService::class)->ecomConfig();
+        $this->assertSame('ecom-secret', $ecomConfig['password']);
+        $this->assertSame('ecom-user', $ecomConfig['username']);
+        $this->assertSame('https://ecomadmin.leopardscourier.com/', $ecomConfig['base_url']);
     }
 
     public function test_settings_connection_test_reports_success_and_failure(): void
@@ -435,5 +470,21 @@ class HubPnApiTest extends TestCase
         $this->postJson('/api/hub-pn/settings/test')
             ->assertStatus(422)
             ->assertJsonPath('message', 'Login failed');
+
+        $fakeEcom = Mockery::mock(EcomPortal::class);
+        $fakeEcom->shouldReceive('login')->once()->andReturnNull();
+        $this->app->instance(EcomPortal::class, $fakeEcom);
+
+        $this->postJson('/api/hub-pn/settings/test-ecom')
+            ->assertOk()
+            ->assertJsonPath('message', 'Connected to the Leopards ECOM portal successfully.');
+
+        $failingEcom = Mockery::mock(EcomPortal::class);
+        $failingEcom->shouldReceive('login')->once()->andThrow(new RuntimeException('ECOM login failed'));
+        $this->app->instance(EcomPortal::class, $failingEcom);
+
+        $this->postJson('/api/hub-pn/settings/test-ecom')
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'ECOM login failed');
     }
 }

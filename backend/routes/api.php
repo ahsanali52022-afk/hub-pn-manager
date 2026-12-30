@@ -30,6 +30,7 @@ Route::middleware('auth:sanctum')->group(function (): void {
             Route::get('settings', [SettingsController::class, 'show']);
             Route::put('settings', [SettingsController::class, 'update']);
             Route::post('settings/test', [SettingsController::class, 'testConnection'])->middleware('throttle:10,1');
+            Route::post('settings/test-ecom', [SettingsController::class, 'testEcomConnection'])->middleware('throttle:10,1');
         });
     });
 });

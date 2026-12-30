@@ -25,6 +25,19 @@ const form = reactive({
   portal_username: '',
 })
 
+const ecomPassword = ref('')
+const ecomPasswordSet = ref(false)
+const ecomSaving = ref(false)
+const ecomTesting = ref(false)
+const ecomError = ref('')
+const ecomMessage = ref('')
+const ecomMessageKind = ref<'ok' | 'err' | 'info'>('info')
+
+const ecomForm = reactive({
+  ecom_url: 'https://ecomadmin.leopardscourier.com/',
+  ecom_username: '',
+})
+
 const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
@@ -36,6 +49,9 @@ function applySettings(settings: PortalSettings) {
   form.portal_url = settings.portal_url || 'https://leopardsweb.com/leop/'
   form.portal_username = settings.portal_username || ''
   passwordSet.value = Boolean(settings.portal_password_set)
+  ecomForm.ecom_url = settings.ecom_url || 'https://ecomadmin.leopardscourier.com/'
+  ecomForm.ecom_username = settings.ecom_username || ''
+  ecomPasswordSet.value = Boolean(settings.ecom_password_set)
 }
 
 async function loadSettings() {
@@ -106,6 +122,60 @@ async function testConnection() {
   }
 }
 
+async function saveEcomSettings() {
+  ecomError.value = ''
+  ecomMessage.value = ''
+
+  if (!ecomForm.ecom_url.trim()) {
+    ecomError.value = 'Enter the Leopards ECOM portal URL.'
+    return
+  }
+
+  if (!ecomForm.ecom_username.trim()) {
+    ecomError.value = 'Enter the Leopards ECOM username.'
+    return
+  }
+
+  ecomSaving.value = true
+
+  try {
+    const response = await apiFetch<{ message: string, settings: PortalSettings }>('/hub-pn/settings', {
+      method: 'PUT',
+      body: {
+        ecom_url: ecomForm.ecom_url.trim(),
+        ecom_username: ecomForm.ecom_username.trim(),
+        ecom_password: ecomPassword.value.trim() || null,
+      },
+    })
+
+    applySettings(response.settings)
+    ecomPassword.value = ''
+    toast.success('ECOM settings saved', 'The Leopards ECOM portal login is stored encrypted on the server.')
+  } catch (err) {
+    ecomError.value = apiErrorMessage(err)
+  } finally {
+    ecomSaving.value = false
+  }
+}
+
+async function testEcomConnection() {
+  ecomError.value = ''
+  ecomMessage.value = ''
+  ecomTesting.value = true
+
+  try {
+    const response = await apiFetch<{ message: string }>('/hub-pn/settings/test-ecom', { method: 'POST' })
+    ecomMessageKind.value = 'ok'
+    ecomMessage.value = response.message || 'Connected to the Leopards ECOM portal successfully.'
+    toast.success('ECOM portal connected', ecomMessage.value)
+  } catch (err) {
+    ecomMessageKind.value = 'err'
+    ecomMessage.value = apiErrorMessage(err)
+  } finally {
+    ecomTesting.value = false
+  }
+}
+
 async function changePassword() {
   passwordError.value = ''
   passwordMessage.value = ''
@@ -161,7 +231,7 @@ onMounted(loadSettings)
         <a class="settings-back" :href="baseURL">← All Sheet portal</a>
         <div class="settings-title">
           <h1>Settings</h1>
-          <p>Leopards portal username &amp; password</p>
+          <p>Leopards portal &amp; ECOM portal logins</p>
         </div>
         <div class="settings-account">
           <span>{{ auth.user.value?.email }}</span>
@@ -264,6 +334,80 @@ onMounted(loadSettings)
             </form>
           </section>
 
+          <section class="settings-card">
+            <div class="settings-card-head">
+              <div>
+                <h2>Leopards ECOM portal login</h2>
+                <p>
+                  Separate credentials for the Leopards ECOM Admin portal (ecomadmin.leopardscourier.com),
+                  used for ECOM packet and COD lookups. The password is stored encrypted and is never sent
+                  back to the browser.
+                </p>
+              </div>
+              <span class="settings-badge" :class="{ 'settings-badge--muted': !ecomPasswordSet }">
+                {{ ecomPasswordSet ? 'Password saved' : 'Password not set' }}
+              </span>
+            </div>
+
+            <form class="settings-form" autocomplete="off" @submit.prevent="saveEcomSettings">
+              <label class="settings-field">
+                <span>ECOM portal URL</span>
+                <input
+                  v-model="ecomForm.ecom_url"
+                  type="url"
+                  inputmode="url"
+                  placeholder="https://ecomadmin.leopardscourier.com/"
+                  required
+                />
+                <small>Default Leopards ECOM Admin portal address: https://ecomadmin.leopardscourier.com/</small>
+              </label>
+
+              <label class="settings-field">
+                <span>Username</span>
+                <input
+                  v-model="ecomForm.ecom_username"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="e.g. your ECOM username"
+                  required
+                />
+                <small>The username you use to sign in at the Leopards ECOM portal.</small>
+              </label>
+
+              <label class="settings-field">
+                <span>
+                  Password
+                  <span v-if="ecomPasswordSet" class="settings-badge">Saved ✓</span>
+                </span>
+                <input
+                  v-model="ecomPassword"
+                  type="password"
+                  autocomplete="new-password"
+                  spellcheck="false"
+                  :placeholder="ecomPasswordSet ? '•••••••• (leave blank to keep the saved password)' : 'Enter the ECOM portal password'"
+                />
+                <small>
+                  {{ ecomPasswordSet
+                    ? 'A password is already saved. Leave this blank to keep it, or type a new one to replace it.'
+                    : 'No password saved yet. Enter the Leopards ECOM password to save it.' }}
+                </small>
+              </label>
+
+              <div v-if="ecomError" class="settings-msg settings-msg--err" role="alert">{{ ecomError }}</div>
+              <div v-if="ecomMessage" class="settings-msg" :class="`settings-msg--${ecomMessageKind}`">{{ ecomMessage }}</div>
+
+              <div class="settings-actions">
+                <button type="submit" class="settings-btn settings-btn--primary" :disabled="ecomSaving">
+                  {{ ecomSaving ? 'Saving…' : 'Save ECOM settings' }}
+                </button>
+                <button type="button" class="settings-btn" :disabled="ecomTesting || !ecomPasswordSet || !ecomForm.ecom_username" @click="testEcomConnection">
+                  {{ ecomTesting ? 'Connecting…' : 'Test ECOM connection' }}
+                </button>
+              </div>
+            </form>
+          </section>
+
           <div class="settings-grid2">
             <section class="settings-card">
               <div class="settings-card-head">
@@ -306,11 +450,11 @@ onMounted(loadSettings)
                 </div>
               </div>
               <ul class="settings-list">
-                <li>The portal username and password are saved on the Laravel backend (encrypted at rest with the application key).</li>
-                <li><strong>Test connection</strong> signs in to the Leopards ERP portal with the saved credentials and reports success or the exact error.</li>
-                <li>If the password is left blank while saving, the previously saved password stays unchanged.</li>
-                <li>Only administrators can open this Settings page. Members with portal access never see the password.</li>
-                <li>Keep the username and password up to date — future syncs from the Leopards portal will use these saved values.</li>
+                <li>The Leopards ERP login and the Leopards ECOM login are saved in separate slots on the Laravel backend (passwords encrypted at rest with the application key).</li>
+                <li><strong>Test connection</strong> signs in to the Leopards ERP portal with the saved ERP credentials; <strong>Test ECOM connection</strong> signs in to the Leopards ECOM Admin portal with the saved ECOM credentials.</li>
+                <li>If a password is left blank while saving, the previously saved password stays unchanged.</li>
+                <li>Only administrators can open this Settings page. Members with portal access never see the passwords.</li>
+                <li>Keep both logins up to date — future syncs from the Leopards ERP or ECOM portals will use these saved values.</li>
               </ul>
             </section>
           </div>

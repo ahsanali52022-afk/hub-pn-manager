@@ -20,5 +20,8 @@ export interface PortalSettings {
   portal_url: string
   portal_username: string
   portal_password_set: boolean
+  ecom_url: string
+  ecom_username: string
+  ecom_password_set: boolean
   updated_at?: string | null
 }

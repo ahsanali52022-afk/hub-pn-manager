@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\HubPn;
 
 use App\Http\Controllers\Controller;
+use App\Services\HubPn\EcomPortal;
 use App\Services\HubPn\LeopardsPortal;
 use App\Services\HubPn\SettingsService;
 use Illuminate\Http\JsonResponse;
@@ -10,7 +11,7 @@ use Illuminate\Http\Request;
 use Throwable;
 
 /**
- * Leopards ERP portal credentials (username + password) — administrators only.
+ * Leopards ERP and ECOM portal credentials — administrators only.
  */
 class SettingsController extends Controller
 {
@@ -22,9 +23,12 @@ class SettingsController extends Controller
     public function update(Request $request, SettingsService $settings): JsonResponse
     {
         $validated = $request->validate([
-            'portal_url' => ['required', 'url', 'max:255'],
-            'portal_username' => ['required', 'string', 'max:255'],
-            'portal_password' => ['nullable', 'string', 'max:255'],
+            'portal_url' => ['sometimes', 'required', 'url', 'max:255'],
+            'portal_username' => ['sometimes', 'required', 'string', 'max:255'],
+            'portal_password' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'ecom_url' => ['sometimes', 'nullable', 'url', 'max:255'],
+            'ecom_username' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'ecom_password' => ['sometimes', 'nullable', 'string', 'max:255'],
         ]);
 
         $settings->update($validated);
@@ -42,6 +46,21 @@ class SettingsController extends Controller
 
             return response()->json([
                 'message' => 'Connected to the Leopards portal successfully.',
+            ]);
+        } catch (Throwable $exception) {
+            return response()->json([
+                'message' => $exception->getMessage(),
+            ], 422);
+        }
+    }
+
+    public function testEcomConnection(SettingsService $settings): JsonResponse
+    {
+        try {
+            app(EcomPortal::class)->login();
+
+            return response()->json([
+                'message' => 'Connected to the Leopards ECOM portal successfully.',
             ]);
         } catch (Throwable $exception) {
             return response()->json([
