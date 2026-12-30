@@ -876,6 +876,253 @@
     }
   }
 
+  /* ============================================================
+   * Remove Duplicates (by column)
+   * ============================================================ */
+  let dedupeBusy = false;
+  let dedupePlan = null;
+  let dedupeTimer = null;
+
+  function dedupeSelectedCol() {
+    const sel = $("dedupeColSelect");
+    return sel && sel.value !== "" ? Number(sel.value) : -1;
+  }
+  function dedupeSelectedScope() {
+    const el = document.querySelector('input[name="dedupeScope"]:checked');
+    return el ? el.value : "all";
+  }
+  function dedupeIncludeBlank() {
+    const cb = $("dedupeIncludeBlank");
+    return !!(cb && cb.checked);
+  }
+  function setDedupeMsg(text, cls) {
+    const el = $("dedupeMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+  function dedupeRowLabel(ref) {
+    const cnCol = IDX.cn !== undefined && IDX.cn >= 0 ? IDX.cn : -1;
+    const cn = cnCol >= 0 ? engine.getValue(ref, cnCol) : "";
+    return cn ? `CN ${cn}` : `row #${fmtInt(ref + 1)}`;
+  }
+  function populateDedupeCols() {
+    const sel = $("dedupeColSelect");
+    if (!sel) return;
+    sel.innerHTML = engine.cols.map((col, i) =>
+      `<option value="${i}">${esc(colX(i))} · ${esc(col.header || "(blank)")} (#${i})</option>`
+    ).join("");
+    if (IDX.cn !== undefined && IDX.cn >= 0) sel.value = String(IDX.cn);
+    else sel.value = "0";
+  }
+  function refreshDedupeScopeCounts() {
+    const allEl = $("dedupeAllCount");
+    const filtEl = $("dedupeFilteredCount");
+    if (allEl) allEl.textContent = `(${fmtInt(engine.rowCount())} rows)`;
+    if (filtEl) filtEl.textContent = `(${fmtInt(state.refs.length)} rows)`;
+  }
+
+  function computeDedupePlan() {
+    const c = dedupeSelectedCol();
+    if (c < 0 || !engine.cols[c]) return null;
+    const scope = dedupeSelectedScope();
+    const includeBlank = dedupeIncludeBlank();
+    let refs = scope === "filtered" ? state.refs.slice() : engine.filterSorted({});
+    refs.sort((a, b) => a - b);
+    const seen = new Map();
+    const groups = new Map();
+    const deleteRefs = [];
+    let blankSkipped = 0;
+    let duplicateRows = 0;
+    let protectedCount = 0;
+    for (let i = 0; i < refs.length; i++) {
+      const ref = refs[i];
+      const raw = engine.getValue(ref, c);
+      const val = raw == null ? "" : String(raw);
+      const key = val.trim().toLowerCase();
+      if (key === "" && !includeBlank) { blankSkipped++; continue; }
+      if (!seen.has(key)) { seen.set(key, ref); continue; }
+      duplicateRows++;
+      let g = groups.get(key);
+      if (!g) {
+        g = {
+          key,
+          label: val.trim() === "" ? "(blank)" : val.trim(),
+          firstRef: seen.get(key),
+          firstLabel: dedupeRowLabel(seen.get(key)),
+          count: 0,
+          deleteCount: 0,
+          protectedCount: 0,
+        };
+        groups.set(key, g);
+      }
+      g.count++;
+      if (engine.isPublishedLocal(ref) || engine.isPublishedDeletedBase(ref)) {
+        protectedCount++;
+        g.protectedCount++;
+      } else {
+        g.deleteCount++;
+        deleteRefs.push(ref);
+      }
+    }
+    const topGroups = Array.from(groups.values())
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    return {
+      col: c,
+      scope,
+      includeBlank,
+      scopeRows: refs.length,
+      distinct: seen.size,
+      blankSkipped,
+      duplicateRows,
+      protectedCount,
+      deleteRefs,
+      groups: topGroups,
+    };
+  }
+
+  function renderDedupePlan() {
+    const plan = dedupePlan;
+    const sumEl = $("dedupeSummary");
+    const sec = $("dedupePreviewSection");
+    const wrap = $("dedupePreviewWrap");
+    const countEl = $("dedupePreviewCount");
+    const btn = $("dedupeGoBtn");
+    const note = $("dedupeFootNote");
+    if (!plan || !sumEl || !btn) return;
+    const col = engine.cols[plan.col];
+    const colLabel = `${colX(plan.col)} · ${col.header || "(blank)"}`;
+    sumEl.innerHTML =
+      `<span class="pub-chip add">${fmtInt(plan.scopeRows)} rows in scope</span>` +
+      `<span class="pub-chip edit">${fmtInt(plan.distinct)} distinct values</span>` +
+      `<span class="pub-chip del">${fmtInt(plan.deleteRefs.length)} rows delete hongi</span>` +
+      (plan.protectedCount ? `<span class="pub-chip">${fmtInt(plan.protectedCount)} published rows protected (skip)</span>` : "") +
+      `<span class="muted">Column <strong>${esc(colLabel)}</strong> par duplicate check — har value ki pehli row rakhi jayegi.` +
+      (plan.blankSkipped ? ` ${fmtInt(plan.blankSkipped)} blank rows skip ki gayi (blank duplicates count nahi huye).` : "") +
+      (plan.duplicateRows
+        ? ` Total ${fmtInt(plan.duplicateRows)} duplicate rows mili.`
+        : " Koi duplicate value nahi mili.") +
+      `</span>`;
+    if (sec && wrap) {
+      if (!plan.groups.length) {
+        sec.hidden = true;
+        wrap.innerHTML = "";
+      } else {
+        sec.hidden = false;
+        const top = plan.groups.slice(0, 15);
+        if (countEl) {
+          countEl.textContent = `(${fmtInt(plan.groups.length)} duplicate value${plan.groups.length === 1 ? "" : "s"}` +
+            (plan.groups.length > top.length ? ` · top ${top.length} shown` : "") + ")";
+        }
+        wrap.innerHTML = `<table class="data-table simple"><thead><tr>` +
+          `<th>Value</th><th class="num">Duplicate rows</th><th>First row (keep)</th><th>Action</th>` +
+          `</tr></thead><tbody>` +
+          top.map((g) =>
+            `<tr><td><strong>${esc(g.label)}</strong></td>` +
+            `<td class="num">${fmtInt(g.count)}</td>` +
+            `<td>${esc(g.firstLabel)}</td>` +
+            `<td>${g.deleteCount ? fmtInt(g.deleteCount) + " delete" : ""}` +
+            (g.deleteCount && g.protectedCount ? " + " : "") +
+            (g.protectedCount ? fmtInt(g.protectedCount) + " published skip" : "") +
+            `</td></tr>`
+          ).join("") +
+          `</tbody></table>`;
+      }
+    }
+    const n = plan.deleteRefs.length;
+    btn.disabled = dedupeBusy || n === 0;
+    btn.textContent = dedupeBusy ? "Removing…" : (n ? `Remove ${fmtInt(n)} Duplicates` : "Remove Duplicates");
+    if (note) {
+      note.textContent = n
+        ? `${fmtInt(n)} duplicate rows local delete hongi · "Reset local changes" se reversible jab tak publish na karein`
+        : "Koi deletable duplicate row nahi mili.";
+    }
+  }
+
+  function computeAndRenderDedupePlan() {
+    dedupePlan = computeDedupePlan();
+    setDedupeMsg("", "");
+    renderDedupePlan();
+  }
+
+  function scheduleDedupePlan() {
+    clearTimeout(dedupeTimer);
+    if (!dedupeBusy) setDedupeMsg("Calculating duplicate groups…", "");
+    dedupeTimer = setTimeout(() => {
+      if (!isModalOpen($("dedupeModal")) || dedupeBusy) return;
+      try {
+        computeAndRenderDedupePlan();
+      } catch (err) {
+        console.error(err);
+        dedupePlan = null;
+        setDedupeMsg("Duplicate preview failed: " + (err && err.message ? err.message : String(err)), "err");
+      }
+    }, 30);
+  }
+
+  function openDedupeModal() {
+    if (!engine.cols.length) return;
+    dedupeBusy = false;
+    populateDedupeCols();
+    const allRadio = document.querySelector('input[name="dedupeScope"][value="all"]');
+    if (allRadio) allRadio.checked = true;
+    const cb = $("dedupeIncludeBlank");
+    if (cb) cb.checked = false;
+    refreshDedupeScopeCounts();
+    setDedupeMsg("", "");
+    const btn = $("dedupeGoBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "Remove Duplicates"; }
+    const sec = $("dedupePreviewSection");
+    if (sec) sec.hidden = true;
+    const sum = $("dedupeSummary");
+    if (sum) sum.innerHTML = "";
+    const note = $("dedupeFootNote");
+    if (note) note.textContent = "";
+    dedupePlan = null;
+    openModal($("dedupeModal"));
+    scheduleDedupePlan();
+  }
+
+  function closeDedupeModal() {
+    if (dedupeBusy) return;
+    clearTimeout(dedupeTimer);
+    closeModal($("dedupeModal"));
+    dedupePlan = null;
+  }
+
+  async function runDedupe() {
+    if (dedupeBusy) return;
+    const plan = dedupePlan;
+    if (!plan || !plan.deleteRefs.length) {
+      toast("Koi deletable duplicate row nahi mili.");
+      return;
+    }
+    dedupeBusy = true;
+    const btn = $("dedupeGoBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "Removing…"; }
+    setDedupeMsg(`Removing ${fmtInt(plan.deleteRefs.length)} duplicate rows…`, "");
+    try {
+      const res = await engine.deleteRows(plan.deleteRefs);
+      const col = engine.cols[plan.col];
+      const colLabel = `${colX(plan.col)} · ${col ? col.header : ""}`;
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: true });
+      refreshInsightViews();
+      dedupeBusy = false;
+      clearTimeout(dedupeTimer);
+      closeModal($("dedupeModal"));
+      dedupePlan = null;
+      toast(`${fmtInt(res.deleted)} duplicate rows removed ✓ (${colLabel})` +
+        (res.skipped ? ` · ${fmtInt(res.skipped)} skipped` : ""));
+    } catch (err) {
+      console.error(err);
+      dedupeBusy = false;
+      setDedupeMsg("Remove duplicates failed: " + (err && err.message ? err.message : String(err)), "err");
+      if (btn) { btn.disabled = false; btn.textContent = "Remove Duplicates"; }
+    }
+  }
+
   /* Refresh dashboard / last-activity pivots when their view is currently visible. */
   function refreshInsightViews() {
     const dashView = document.getElementById("view-dashboard");
@@ -2086,6 +2333,17 @@
       if (e.key === "Enter") { e.preventDefault(); goPage(e.target.value); }
     });
 
+    /* remove duplicates modal */
+    $("dedupeBtn").addEventListener("click", openDedupeModal);
+    $("dedupeClose").addEventListener("click", closeDedupeModal);
+    $("dedupeCancel").addEventListener("click", closeDedupeModal);
+    $("dedupeGoBtn").addEventListener("click", runDedupe);
+    $("dedupeColSelect").addEventListener("change", () => { refreshDedupeScopeCounts(); scheduleDedupePlan(); });
+    $("dedupeIncludeBlank").addEventListener("change", scheduleDedupePlan);
+    $("dedupeModal").addEventListener("change", (e) => {
+      if (e.target && e.target.name === "dedupeScope") scheduleDedupePlan();
+    });
+
     /* columns modal */
     $("columnsBtn").addEventListener("click", openColumnsModal);
     $("columnsClose").addEventListener("click", () => closeModal($("columnsModal")));
@@ -2228,6 +2486,7 @@
     /* backdrop clicks */
     $("rowModal").addEventListener("click", (e) => { if (e.target === $("rowModal")) closeRowModal(); });
     $("publishModal").addEventListener("click", (e) => { if (e.target === $("publishModal")) closePublishModal(); });
+    $("dedupeModal").addEventListener("click", (e) => { if (e.target === $("dedupeModal")) closeDedupeModal(); });
     $("columnsModal").addEventListener("click", (e) => { if (e.target === $("columnsModal")) closeModal($("columnsModal")); });
     $("importModal").addEventListener("click", (e) => { if (e.target === $("importModal")) closeImportModal(); });
     $("exportModal").addEventListener("click", (e) => { if (e.target === $("exportModal")) closeExportModal(); });
@@ -2237,6 +2496,7 @@
       if (e.key !== "Escape") return;
       if (isModalOpen($("rowModal"))) closeRowModal();
       else if (isModalOpen($("publishModal"))) closePublishModal();
+      else if (isModalOpen($("dedupeModal"))) closeDedupeModal();
       else if (isModalOpen($("columnsModal"))) closeModal($("columnsModal"));
       else if (isModalOpen($("importModal"))) closeImportModal();
       else if (isModalOpen($("exportModal"))) closeExportModal();

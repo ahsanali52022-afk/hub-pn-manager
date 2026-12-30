@@ -171,8 +171,9 @@
   }
 
   /* Live Last Activity pivot from the current database state (base + local
-   * rows, edits / published overlay applied, deleted rows skipped). */
-  function computeLastActivityPivot(engine) {
+   * rows, edits / published overlay applied, deleted rows skipped). Optional
+   * refs (from buildFilteredRefs) limits the pivot to filtered rows. */
+  function computeLastActivityPivot(engine, refs) {
     const map = colMap(engine);
     const cCn = map.B, cStatus = map.P, cHub = map.BB, cAi = map.AI;
     const nB = LAST_ACTIVITY_BUCKETS.length;
@@ -195,14 +196,18 @@
       totals.cells[bi]++;
       totals.total++;
     };
-    const deletedSet = engine.deleted || new Set();
-    const pubDeletedSet = engine.pubDeleted || new Set();
-    for (let i = 0; i < engine.nBase; i++) {
-      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
-      match(i);
+    if (Array.isArray(refs)) {
+      for (let i = 0; i < refs.length; i++) match(refs[i]);
+    } else {
+      const deletedSet = engine.deleted || new Set();
+      const pubDeletedSet = engine.pubDeleted || new Set();
+      for (let i = 0; i < engine.nBase; i++) {
+        if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+        match(i);
+      }
+      const local = engine.local || [];
+      for (let li = 0; li < local.length; li++) match(engine.nBase + li);
     }
-    const local = engine.local || [];
-    for (let li = 0; li < local.length; li++) match(engine.nBase + li);
     const hubs = Array.from(hubMap.values())
       .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
     return { buckets: LAST_ACTIVITY_BUCKETS.slice(), hubs, totals };
@@ -1662,7 +1667,7 @@
     const hubWanted = opts.hub ? String(opts.hub) : "";
     const bi = opts.bucketIndex != null ? Number(opts.bucketIndex) : -1;
     const bucketLabel = bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length ? LAST_ACTIVITY_BUCKETS[bi] : null;
-    const allowedHubs = Array.isArray(opts.hubs) && opts.hubs.length ? new Set(opts.hubs.map(String)) : null;
+    const allowedHubs = Array.isArray(opts.hubs) ? new Set(opts.hubs.map(String)) : null;
     const out = [];
     const match = (ref) => {
       if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return false;
@@ -1682,6 +1687,13 @@
       }
       return true;
     };
+    if (Array.isArray(opts.refs)) {
+      for (let i = 0; i < opts.refs.length; i++) {
+        const ref = opts.refs[i];
+        if (match(ref)) out.push(ref);
+      }
+      return out;
+    }
     const deletedSet = engine.deleted || new Set();
     const pubDeletedSet = engine.pubDeleted || new Set();
     for (let i = 0; i < engine.nBase; i++) {
@@ -1703,8 +1715,9 @@
     const hub = opts.hub ? String(opts.hub) : "";
     const bi = opts.bucketIndex != null ? Number(opts.bucketIndex) : -1;
     const bucket = bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length ? LAST_ACTIVITY_BUCKETS[bi] : "";
-    const hubs = Array.isArray(opts.hubs) && opts.hubs.length ? opts.hubs.map(String) : null;
-    const refs = lastActivityCellRefs(engine, { hub, bucketIndex: bi, hubs });
+    const hubs = Array.isArray(opts.hubs) ? opts.hubs.map(String) : null;
+    const filterRefs = Array.isArray(opts.refs) ? opts.refs : null;
+    const refs = lastActivityCellRefs(engine, { hub, bucketIndex: bi, hubs, refs: filterRefs });
     const stationLabel = hub || (hubs ? `Filtered stations (${hubs.length})` : "All stations");
     const label = bucket ? `${stationLabel} · ${bucket}` : stationLabel;
     const descParts = [];
@@ -1713,7 +1726,7 @@
     else descParts.push("All stations");
     if (bucket) descParts.push(`l.a rang: ${bucket}`);
     else descParts.push("All 4+ days l.a rang buckets");
-    const desc = descParts.join(" · ") + " · status ≠ CL";
+    const desc = descParts.join(" · ") + " · status ≠ CL" + (filterRefs ? " · Last Activity filters applied" : "");
     const slug = String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "drill";
     openRowsDrill({
       refs,
@@ -1721,7 +1734,8 @@
       desc,
       modalTitle: "SHIPMENTS NOT LIVE OVER THEN 03 DAYS — " + label,
       sub: `Count of cn · ${desc} · Column BB main station / AI l.a rang`,
-      infoNote: "sheet order · live all sheet · status ≠ CL · 4+ days buckets",
+      infoNote: "sheet order · live all sheet · status ≠ CL · 4+ days buckets" +
+        (filterRefs ? " · Last Activity filters applied" : ""),
       csvName: `last-activity-${slug}.csv`,
     });
   }
@@ -2327,6 +2341,7 @@
   init();
   window.HubDashboard = {
     show, refresh, computeData, buildFilteredRefs, resolvePivotYear,
+    freshFilters, normValues, columnOptions, columnFilterName, ageingOptions, ageingLabel,
     pivotCellRefs, openPivotDrill, openValueDrill, openTableDrill, closePivotDrill,
     computeLastActivityPivot, lastActivityCellRefs, openLastActivityDrill,
     renderPivotDrill, downloadPivotDrillCsv,

@@ -805,6 +805,74 @@
       return true;
     }
 
+    /* Bulk delete (used by Remove Duplicates). Skips already-deleted and
+     * published read-only rows. Base deletions are batched in IndexedDB. */
+    async deleteRows(refs) {
+      if (!Array.isArray(refs) || !refs.length) return { deleted: 0, skipped: 0 };
+      const baseDel = [];
+      const localIds = new Set();
+      let skipped = 0;
+      for (let i = 0; i < refs.length; i++) {
+        const ref = Number(refs[i]);
+        if (!Number.isInteger(ref) || ref < 0) { skipped++; continue; }
+        if (ref < this.nBase) {
+          if (this.deleted.has(ref) || this.pubDeleted.has(ref)) { skipped++; continue; }
+          baseDel.push(ref);
+        } else {
+          const lr = this.local[ref - this.nBase];
+          if (!lr || lr.pub || localIds.has(lr.id)) { skipped++; continue; }
+          localIds.add(lr.id);
+        }
+      }
+      let deletedCount = 0;
+      if (baseDel.length) {
+        for (let i = 0; i < baseDel.length; i++) {
+          const ref = baseDel[i];
+          this.deleted.add(ref);
+          this.edits.delete(ref);
+          deletedCount++;
+        }
+        if (this.db) {
+          const chunk = 1500;
+          for (let s = 0; s < baseDel.length; s += chunk) {
+            const stop = Math.min(baseDel.length, s + chunk);
+            const tx = this.db.transaction([STORE_DELETED, STORE_EDITS], "readwrite");
+            const delStore = tx.objectStore(STORE_DELETED);
+            const edStore = tx.objectStore(STORE_EDITS);
+            for (let j = s; j < stop; j++) {
+              const ref = baseDel[j];
+              delStore.put({ k: ref });
+              edStore.delete(ref);
+            }
+            await txDone(tx);
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+      }
+      if (localIds.size) {
+        const before = this.local.length;
+        this.local = this.local.filter((lr) => !localIds.has(lr.id));
+        deletedCount += before - this.local.length;
+        if (this.db) {
+          const ids = Array.from(localIds);
+          const chunk = 1500;
+          for (let s = 0; s < ids.length; s += chunk) {
+            const stop = Math.min(ids.length, s + chunk);
+            const tx = this.db.transaction(STORE_ROWS, "readwrite");
+            const st = tx.objectStore(STORE_ROWS);
+            for (let j = s; j < stop; j++) st.delete(ids[j]);
+            await txDone(tx);
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+      }
+      if (deletedCount && this.formulas && this.formulas.loaded) {
+        this.formulas.refreshLookups(this);
+        if (this.local.length) await this._persistLocalRange(0, this.local.length);
+      }
+      return { deleted: deletedCount, skipped };
+    }
+
     async resetLocal() {
       this.edits.clear();
       this.deleted.clear();
