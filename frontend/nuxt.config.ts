@@ -58,6 +58,17 @@ export default defineNuxtConfig({
     port: 3045,
     host: '0.0.0.0',
   },
+  vite: {
+    build: {
+      rollupOptions: {
+        output: {
+          // Hex chunk hashes: base64url hashes can start with "-" (e.g.
+          // -BsoCz_Y.js), which Cloudflare static assets do not serve.
+          hashCharacters: 'hex',
+        },
+      },
+    },
+  },
   nitro: {
     prerender: {
       concurrency: 1,
