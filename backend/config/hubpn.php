@@ -20,6 +20,10 @@ return [
 
     'cache_path' => env('HUBPN_CACHE_PATH') ?: storage_path('app/private/hub-pn/data'),
 
+    // Optional CA bundle for mirror downloads (falls back to the Leopards
+    // portal bundle in config/leopards.php, resources/certs or cURL defaults).
+    'ca_bundle' => env('HUBPN_CA_BUNDLE') ?: null,
+
     'dataset_file' => 'all.bin.gz',
 
     'info_file' => 'info.json',

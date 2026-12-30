@@ -37,7 +37,7 @@ class PublishedController extends Controller
         ]);
 
         $user = $request->user();
-        $baseRows = (int) ($this->dataset->info()['nrows'] ?? 0);
+        $baseRows = $this->baseRows();
 
         try {
             $result = DB::transaction(function () use ($user, $baseRows, $validated): array {
@@ -97,12 +97,21 @@ class PublishedController extends Controller
         ]);
     }
 
+    private function baseRows(): int
+    {
+        try {
+            return (int) ($this->dataset->info()['nrows'] ?? 0);
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
     private function publishedPatch(): array
     {
-        $baseRows = (int) ($this->dataset->info()['nrows'] ?? 0);
+        $baseRows = $this->baseRows();
         $row = HubPnPublished::query()->find(1);
         $patch = $row ? $this->patches->normalize($row->patch) : $this->patches->normalize([]);
 

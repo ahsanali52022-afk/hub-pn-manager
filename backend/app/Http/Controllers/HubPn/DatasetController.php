@@ -22,7 +22,12 @@ class DatasetController extends Controller
      */
     public function meta(): JsonResponse
     {
-        $info = $this->dataset->info();
+        try {
+            $info = $this->dataset->info();
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 503);
+        }
+
         $published = HubPnPublished::query()->find(1);
 
         return response()->json([

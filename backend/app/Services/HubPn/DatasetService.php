@@ -133,7 +133,15 @@ final class DatasetService
             throw new RuntimeException('Could not create the dataset cache directory.');
         }
 
-        $response = Http::timeout(180)->withOptions(['sink' => $cached.'.part'])->get($remote.'/'.$relative);
+        try {
+            $response = Http::timeout(180)
+                ->withOptions(['sink' => $cached.'.part', 'verify' => $this->verifyOption()])
+                ->get($remote.'/'.$relative);
+        } catch (\Throwable $exception) {
+            @unlink($cached.'.part');
+
+            throw new RuntimeException('Could not download dataset file from the mirror: '.$exception->getMessage(), 0, $exception);
+        }
 
         if (! $response->successful()) {
             @unlink($cached.'.part');
@@ -148,6 +156,28 @@ final class DatasetService
         }
 
         return $cached;
+    }
+
+    /**
+     * CA bundle for the mirror download: explicit Hub PN / Leopards bundle,
+     * otherwise the cURL defaults.
+     */
+    private function verifyOption(): string|bool
+    {
+        $candidates = [
+            (string) config('hubpn.ca_bundle', ''),
+            (string) config('leopards.portal.ca_bundle', ''),
+            resource_path('certs/cacert.pem'),
+            storage_path('app/certs/cacert.pem'),
+        ];
+
+        foreach ($candidates as $candidate) {
+            if ($candidate !== '' && is_file($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return true;
     }
 
     private function absolutePath(string $path): string

@@ -104,6 +104,10 @@ class StateController extends Controller
 
     private function baseRows(): int
     {
-        return (int) ($this->dataset->info()['nrows'] ?? 0);
+        try {
+            return (int) ($this->dataset->info()['nrows'] ?? 0);
+        } catch (\Throwable) {
+            return 0;
+        }
     }
 }
