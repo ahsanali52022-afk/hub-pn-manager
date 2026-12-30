@@ -11,13 +11,13 @@ const baseURL = String(config.app.baseURL || '/')
 
 const portalScripts = [
   `${baseURL}portal/vendor/xlsx.full.min.js`,
-  `${baseURL}portal/js/engine.js?v=2`,
-  `${baseURL}portal/js/formulas.js?v=2`,
-  `${baseURL}portal/js/last_activity.js?v=2`,
-  `${baseURL}portal/js/multiselect.js?v=2`,
-  `${baseURL}portal/js/publish.js?v=2`,
-  `${baseURL}portal/js/app.js?v=2`,
-  `${baseURL}portal/js/dashboard.js?v=2`,
+  `${baseURL}portal/js/engine.js?v=3`,
+  `${baseURL}portal/js/formulas.js?v=3`,
+  `${baseURL}portal/js/last_activity.js?v=3`,
+  `${baseURL}portal/js/multiselect.js?v=3`,
+  `${baseURL}portal/js/publish.js?v=3`,
+  `${baseURL}portal/js/app.js?v=3`,
+  `${baseURL}portal/js/dashboard.js?v=3`,
 ]
 
 function loadScript(src: string): Promise<void> {

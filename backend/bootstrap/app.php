@@ -20,6 +20,17 @@ return Application::configure(basePath: dirname(__DIR__))
             ForceJsonResponse::class,
         ]);
 
+        // PUT /api/hub-pn/state carries the whole working copy as one JSON body
+        // (tens of MB for big imports). StateController stream-parses it, so
+        // skip the input-cleaning middleware that would json_decode it first.
+        $skipHubPnState = static fn (Request $request): bool => $request->is('api/hub-pn/state');
+        $middleware->trimStrings(except: [$skipHubPnState]);
+        $middleware->convertEmptyStringsToNull(except: [$skipHubPnState]);
+        $middleware->replace(
+            \Illuminate\Http\Middleware\ValidatePostSize::class,
+            \App\Http\Middleware\ValidatePostSize::class,
+        );
+
         $middleware->alias([
             'admin' => EnsureAdmin::class,
         ]);

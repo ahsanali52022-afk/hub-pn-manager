@@ -8,9 +8,12 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\HubPn\LeopardsPortal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Mockery;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tests\TestCase;
 
 class HubPnApiTest extends TestCase
@@ -22,6 +25,22 @@ class HubPnApiTest extends TestCase
         $info = json_decode((string) file_get_contents(base_path('../data/info.json')), true);
 
         return (int) $info['nrows'];
+    }
+
+    /**
+     * GET /state and GET /published stream their JSON (the overlay can be tens
+     * of MB), so decode the captured stream instead of using ->json().
+     *
+     * @return array<string, mixed>
+     */
+    private function streamedJson(TestResponse $response): array
+    {
+        $response->assertOk();
+        $content = $response->baseResponse instanceof StreamedResponse
+            ? $response->streamedContent()
+            : $response->getContent();
+
+        return json_decode((string) $content, true, 512, JSON_THROW_ON_ERROR);
     }
 
     public function test_meta_returns_the_sheet_summary(): void
@@ -79,15 +98,19 @@ class HubPnApiTest extends TestCase
             ->assertJsonPath('counts.edited', 1)
             ->assertJsonPath('counts.deleted', 1);
 
-        $response = $this->getJson('/api/hub-pn/state')->assertOk();
-        $response->assertJsonPath('state.patch.baseRows', $this->baseRows());
-        $response->assertJsonPath('state.patch.added.0.0', '900001');
-        $response->assertJsonPath('state.patch.edits.5.40', 'clarified');
-        $this->assertArrayNotHasKey('6', $response->json('state.patch.edits'));
-        $response->assertJsonPath('state.patch.deleted.0', 6);
+        $data = $this->streamedJson($this->getJson('/api/hub-pn/state'));
+        $this->assertSame($this->baseRows(), $data['state']['patch']['baseRows']);
+        $this->assertSame('900001', $data['state']['patch']['added'][0][0]);
+        $this->assertSame('clarified', $data['state']['patch']['edits']['5']['40']);
+        $this->assertArrayNotHasKey('6', $data['state']['patch']['edits']);
+        $this->assertSame([6], $data['state']['patch']['deleted']);
+        $this->assertSame(['added' => 1, 'edited' => 1, 'deleted' => 1], $data['state']['counts']);
+        $this->assertSame($this->baseRows(), $data['base_rows']);
+        $this->assertSame(1, DB::table('hub_pn_state_chunks')->count());
 
         $this->deleteJson('/api/hub-pn/state')->assertOk();
         $this->assertDatabaseCount('hub_pn_states', 0);
+        $this->assertDatabaseCount('hub_pn_state_chunks', 0);
     }
 
     public function test_working_copies_are_private_per_user(): void
@@ -114,15 +137,24 @@ class HubPnApiTest extends TestCase
             'deleted' => [12],
         ])->assertOk();
 
-        $this->postJson('/api/hub-pn/publish', ['message' => 'First publish'])
+        $firstPublish = $this->postJson('/api/hub-pn/publish', ['message' => 'First publish'])
             ->assertOk()
             ->assertJsonPath('counts.added', 1)
             ->assertJsonPath('counts.edited', 2)
             ->assertJsonPath('counts.deleted', 1)
-            ->assertJsonPath('patch.added.0.1', 'CN-A');
+            ->assertJsonMissingPath('patch');
 
+        $this->assertNotEmpty($firstPublish->json('published_at'));
         $this->assertDatabaseCount('hub_pn_states', 0);
+        $this->assertDatabaseCount('hub_pn_state_chunks', 0);
         $this->assertDatabaseCount('hub_pn_publishes', 1);
+
+        // Anyone signed in sees the shared overlay (streamed as JSON).
+        $firstOverlay = $this->streamedJson($this->getJson('/api/hub-pn/published'));
+        $this->assertSame('CN-A', $firstOverlay['added'][0][1]);
+        $this->assertSame('first note', $firstOverlay['edits']['10']['40']);
+        $this->assertSame([12], $firstOverlay['deleted']);
+        $this->assertSame($firstPublish->json('published_at'), $firstOverlay['publishedAt']);
 
         // Second member publishes overlapping edits and another added row.
         Sanctum::actingAs($second);
@@ -132,26 +164,25 @@ class HubPnApiTest extends TestCase
             'deleted' => [14],
         ])->assertOk();
 
-        $response = $this->postJson('/api/hub-pn/publish')->assertOk();
-        $response->assertJsonPath('patch.added.0.1', 'CN-A');
-        $response->assertJsonPath('patch.added.1.1', 'CN-B');
-        $response->assertJsonPath('patch.edits.10.40', 'second note');
-        $response->assertJsonPath('patch.edits.10.41', 'extra');
-        $response->assertJsonPath('patch.edits.11.40', 'keep me');
-        $response->assertJsonPath('patch.deleted', [12, 14]);
-        $this->assertNotEmpty($response->json('patch.publishedAt'));
+        $this->postJson('/api/hub-pn/publish')->assertOk();
+        $this->assertDatabaseCount('hub_pn_state_chunks', 0);
+        $this->assertDatabaseCount('hub_pn_published_chunks', 2);
+
+        $overlay = $this->streamedJson($this->getJson('/api/hub-pn/published'));
+        $this->assertSame('CN-A', $overlay['added'][0][1]);
+        $this->assertSame('CN-B', $overlay['added'][1][1]);
+        $this->assertSame('second note', $overlay['edits']['10']['40']);
+        $this->assertSame('extra', $overlay['edits']['10']['41']);
+        $this->assertSame('keep me', $overlay['edits']['11']['40']);
+        $this->assertSame('new', $overlay['edits']['13']['40']);
+        $this->assertSame([12, 14], $overlay['deleted']);
+        $this->assertNotEmpty($overlay['publishedAt']);
 
         $published = HubPnPublished::query()->find(1);
         $this->assertNotNull($published);
         $this->assertSame($second->id, (int) $published->published_by);
+        $this->assertSame([], $published->patch['added']);
         $this->assertDatabaseCount('hub_pn_publishes', 2);
-
-        // Anyone signed in sees the shared overlay.
-        $this->getJson('/api/hub-pn/published')
-            ->assertOk()
-            ->assertJsonPath('added.0.1', 'CN-A')
-            ->assertJsonPath('edits.10.40', 'second note')
-            ->assertJsonPath('deleted', [12, 14]);
     }
 
     public function test_publishing_without_local_changes_is_rejected(): void
@@ -176,6 +207,164 @@ class HubPnApiTest extends TestCase
             ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'],
             json_encode(['added' => [array_fill(0, 50, 'x')]]),
         )->assertStatus(413);
+    }
+
+    public function test_a_large_working_copy_is_saved_in_chunks_and_published_in_order(): void
+    {
+        $first = User::factory()->create();
+        $second = User::factory()->create();
+        Sanctum::actingAs($first);
+
+        $baseRows = $this->baseRows();
+        $added = [];
+
+        for ($i = 0; $i < 1050; $i++) {
+            $row = array_fill(0, 71, '');
+            $row[0] = (string) (900000 + $i);
+            $row[1] = 'CN-'.$i;
+            $row[40] = 'Note '.$i;
+            $added[] = $row;
+        }
+
+        $payload = json_encode([
+            'version' => 1,
+            'baseRows' => $baseRows,
+            'added' => $added,
+            'edits' => [],
+            'deleted' => [],
+        ]);
+
+        $this->call('PUT', '/api/hub-pn/state', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+        ], $payload)->assertOk()->assertJsonPath('counts.added', 1050);
+
+        $this->assertSame(6, DB::table('hub_pn_state_chunks')->count());
+        $this->assertSame(1050, (int) DB::table('hub_pn_state_chunks')->sum('row_count'));
+
+        $state = HubPnState::query()->where('user_id', $first->id)->firstOrFail();
+        $this->assertSame([], $state->patch['added']);
+
+        $saved = $this->streamedJson($this->getJson('/api/hub-pn/state'));
+        $this->assertCount(1050, $saved['state']['patch']['added']);
+        $this->assertSame('900000', $saved['state']['patch']['added'][0][0]);
+        $this->assertSame('CN-1049', $saved['state']['patch']['added'][1049][1]);
+        $this->assertSame('Note 1049', $saved['state']['patch']['added'][1049][40]);
+        $this->assertSame(['added' => 1050, 'edited' => 0, 'deleted' => 0], $saved['state']['counts']);
+
+        $this->postJson('/api/hub-pn/publish', ['message' => 'Big publish'])
+            ->assertOk()
+            ->assertJsonPath('counts.added', 1050)
+            ->assertJsonMissingPath('patch');
+
+        $this->assertDatabaseCount('hub_pn_states', 0);
+        $this->assertDatabaseCount('hub_pn_state_chunks', 0);
+        $this->assertSame(6, DB::table('hub_pn_published_chunks')->count());
+
+        $overlay = $this->streamedJson($this->getJson('/api/hub-pn/published'));
+        $this->assertCount(1050, $overlay['added']);
+        $this->assertSame('CN-0', $overlay['added'][0][1]);
+        $this->assertSame('CN-1049', $overlay['added'][1049][1]);
+        $this->assertSame('Note 1049', $overlay['added'][1049][40]);
+
+        // Another member's publish is appended after the already published rows.
+        Sanctum::actingAs($second);
+        $this->putJson('/api/hub-pn/state', ['added' => [['second-row']], 'edits' => [], 'deleted' => []])->assertOk();
+        $this->postJson('/api/hub-pn/publish')->assertOk()->assertJsonPath('counts.added', 1);
+
+        $overlay = $this->streamedJson($this->getJson('/api/hub-pn/published'));
+        $this->assertCount(1051, $overlay['added']);
+        $this->assertSame('CN-0', $overlay['added'][0][1]);
+        $this->assertSame('CN-1049', $overlay['added'][1049][1]);
+        $this->assertSame('second-row', $overlay['added'][1050][0]);
+    }
+
+    public function test_invalid_state_payload_keeps_the_previous_working_copy(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $this->putJson('/api/hub-pn/state', [
+            'added' => [['keep-me']],
+            'edits' => [],
+            'deleted' => [],
+        ])->assertOk();
+
+        $this->call('PUT', '/api/hub-pn/state', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+        ], '{"added": [["broken"')->assertStatus(422);
+
+        config(['hubpn.max_added_rows' => 2]);
+
+        $this->call('PUT', '/api/hub-pn/state', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+        ], json_encode(['added' => [['1'], ['2'], ['3']]]))->assertStatus(422);
+
+        $data = $this->streamedJson($this->getJson('/api/hub-pn/state'));
+        $this->assertSame('keep-me', $data['state']['patch']['added'][0][0]);
+        $this->assertSame(1, $data['state']['counts']['added']);
+        $this->assertSame(1, DB::table('hub_pn_state_chunks')->count());
+    }
+
+    public function test_legacy_patch_documents_are_migrated_into_chunks(): void
+    {
+        $user = User::factory()->create();
+        $now = now();
+        $added = [];
+
+        for ($i = 0; $i < 450; $i++) {
+            $added[] = [(string) $i, 'LEGACY-'.$i];
+        }
+
+        $stateId = DB::table('hub_pn_states')->insertGetId([
+            'user_id' => $user->id,
+            'patch' => json_encode([
+                'version' => 1,
+                'publishedAt' => '',
+                'baseRows' => $this->baseRows(),
+                'added' => $added,
+                'edits' => [],
+                'deleted' => [],
+            ]),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        DB::table('hub_pn_published')->insert([
+            'id' => 1,
+            'patch' => json_encode([
+                'version' => 1,
+                'publishedAt' => '2026-01-01T00:00:00+00:00',
+                'baseRows' => $this->baseRows(),
+                'added' => [['legacy-published-row']],
+                'edits' => [],
+                'deleted' => [],
+            ]),
+            'published_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $migration = require database_path('migrations/2026_12_31_000001_create_hub_pn_chunks_tables.php');
+        $migration->up();
+
+        $this->assertSame(3, DB::table('hub_pn_state_chunks')->where('state_id', $stateId)->count());
+        $this->assertSame(450, (int) DB::table('hub_pn_state_chunks')->where('state_id', $stateId)->sum('row_count'));
+        $this->assertSame(1, DB::table('hub_pn_published_chunks')->count());
+
+        $storedState = json_decode((string) DB::table('hub_pn_states')->where('id', $stateId)->value('patch'), true);
+        $this->assertSame([], $storedState['added']);
+
+        Sanctum::actingAs($user);
+        $state = $this->streamedJson($this->getJson('/api/hub-pn/state'));
+        $this->assertSame(450, $state['state']['counts']['added']);
+        $this->assertSame('LEGACY-0', $state['state']['patch']['added'][0][1]);
+        $this->assertSame('LEGACY-449', $state['state']['patch']['added'][449][1]);
+
+        $overlay = $this->streamedJson($this->getJson('/api/hub-pn/published'));
+        $this->assertSame([['legacy-published-row']], $overlay['added']);
     }
 
     public function test_settings_store_the_portal_password_encrypted_and_only_for_admins(): void

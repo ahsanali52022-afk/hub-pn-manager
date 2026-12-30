@@ -75,14 +75,10 @@ final class PatchService
 
         if (is_array($raw['added'] ?? null)) {
             foreach ($raw['added'] as $row) {
-                if (! is_array($row) || ! array_is_list($row)) {
+                $values = $this->normalizeAddedRow($row);
+
+                if ($values === null) {
                     continue;
-                }
-
-                $values = [];
-
-                foreach ($row as $value) {
-                    $values[] = $value === null ? '' : (string) $value;
                 }
 
                 $added[] = $values;
@@ -104,6 +100,43 @@ final class PatchService
             'edits' => $edits,
             'deleted' => $deleted,
         ];
+    }
+
+    /**
+     * Normalise one added row: it must be a JSON list; values become strings.
+     *
+     * @return array<int, string>|null
+     */
+    public function normalizeAddedRow(mixed $row): ?array
+    {
+        if (! is_array($row) || ! array_is_list($row)) {
+            return null;
+        }
+
+        $values = [];
+
+        foreach ($row as $value) {
+            $values[] = $value === null ? '' : (is_scalar($value) ? (string) $value : '');
+        }
+
+        return $values;
+    }
+
+    /**
+     * Normalise only the metadata part of a patch. Added rows are stored in
+     * chunked tables (see PatchChunks) and are not part of the returned array.
+     *
+     * @return array{version: int, publishedAt: string, baseRows: int, added: array<int, array<int, string>>, edits: array<string, array<string, string>>, deleted: array<int, int>}
+     */
+    public function normalizeMeta(mixed $raw): array
+    {
+        if (is_array($raw)) {
+            $raw['added'] = [];
+        } else {
+            $raw = [];
+        }
+
+        return $this->normalize($raw);
     }
 
     /**
@@ -133,6 +166,40 @@ final class PatchService
         $local = $this->normalize($localRaw);
         $remote = $remoteRaw === null ? null : $this->normalize($remoteRaw);
 
+        $merged = $this->mergeMeta($remote, $local, $expectedBaseRows, ($remote['added'] ?? []) !== []);
+
+        $added = [];
+
+        if ($remote !== null) {
+            foreach ($remote['added'] as $row) {
+                $added[] = $row;
+            }
+        }
+
+        foreach ($local['added'] as $row) {
+            $added[] = $row;
+        }
+
+        $merged['added'] = $added;
+
+        return $merged;
+    }
+
+    /**
+     * Merge only the metadata parts of the remote and local patches (edits and
+     * deleted base rows). Added rows are appended separately in chunked storage,
+     * so the caller passes whether the remote overlay already has added rows
+     * (needed for the baseRows compatibility check).
+     *
+     * @param  array<string, mixed>|null  $remoteRaw
+     * @param  array<string, mixed>  $localRaw
+     * @return array{version: int, publishedAt: string, baseRows: int, added: array<int, array<int, string>>, edits: array<string, array<string, string>>, deleted: array<int, int>}
+     */
+    public function mergeMeta(?array $remoteRaw, array $localRaw, ?int $expectedBaseRows = null, bool $remoteHasAdded = false): array
+    {
+        $local = $this->normalizeMeta($localRaw);
+        $remote = $remoteRaw === null ? null : $this->normalizeMeta($remoteRaw);
+
         if ($expectedBaseRows !== null) {
             if ($local['baseRows'] === 0) {
                 $local['baseRows'] = $expectedBaseRows;
@@ -145,22 +212,24 @@ final class PatchService
             }
         }
 
+        $remoteEmpty = $remote === null || (
+            ($remote['publishedAt'] ?? '') === ''
+            && ! $remoteHasAdded
+            && ($remote['deleted'] ?? []) === []
+            && ($remote['edits'] ?? []) === []
+        );
+
         if ($remote !== null && $remote['baseRows'] > 0 && $local['baseRows'] > 0
-            && $remote['baseRows'] !== $local['baseRows'] && ! $this->isEmpty($remote)) {
+            && $remote['baseRows'] !== $local['baseRows'] && ! $remoteEmpty) {
             throw new InvalidArgumentException(
                 'Published overlay baseRows ('.$remote['baseRows'].') does not match the working copy ('.$local['baseRows'].').'
             );
         }
 
-        $added = [];
         $edits = [];
         $deletedSet = [];
 
         if ($remote !== null) {
-            foreach ($remote['added'] as $row) {
-                $added[] = $row;
-            }
-
             $edits = $remote['edits'];
 
             foreach ($remote['deleted'] as $ref) {
@@ -182,10 +251,6 @@ final class PatchService
             $deletedSet[$ref] = true;
         }
 
-        foreach ($local['added'] as $row) {
-            $added[] = $row;
-        }
-
         foreach (array_keys($deletedSet) as $ref) {
             unset($edits[(string) $ref]);
         }
@@ -197,7 +262,7 @@ final class PatchService
             'version' => 1,
             'publishedAt' => now()->toIso8601String(),
             'baseRows' => $local['baseRows'] ?: ($remote['baseRows'] ?? 0),
-            'added' => $added,
+            'added' => [],
             'edits' => $edits === [] ? [] : $edits,
             'deleted' => $deleted,
         ];

@@ -218,7 +218,9 @@
 
     return {
       publishedAt: result.published_at || (result.patch && result.patch.publishedAt) || "",
-      merged: normalizePatch(result.patch),
+      // Publish responses no longer include the whole merged overlay (it can be
+      // tens of MB); the portal reloads GET /hub-pn/published after publishing.
+      merged: result.patch ? normalizePatch(result.patch) : null,
       counts: result.counts || { added: cs.added, edited: cs.edited, deleted: cs.deleted },
     };
   }
@@ -229,11 +231,19 @@
     const timeoutMs = Number(o.timeoutMs) || 10000;
     const intervalMs = Number(o.intervalMs) || 800;
     const onProgress = typeof o.onProgress === "function" ? o.onProgress : function () {};
+    if (!publishedAt) return false;
     const deadline = Date.now() + timeoutMs;
     let waited = 0;
     while (Date.now() < deadline) {
-      const patch = await fetchPublished();
-      if (patch && patch.publishedAt === publishedAt) return true;
+      // /hub-pn/meta carries published_at without the (possibly very large)
+      // overlay rows, so confirming a publish does not re-download them.
+      try {
+        const meta = await apiFetch("/hub-pn/meta");
+        const liveAt = meta && meta.data ? meta.data.published_at : "";
+        if (liveAt && liveAt === publishedAt) return true;
+      } catch (err) {
+        console.warn("Published timestamp check failed", err);
+      }
       await sleep(intervalMs);
       waited += intervalMs;
       const pct = Math.min(96, 80 + Math.round((waited / timeoutMs) * 16));

@@ -30,8 +30,9 @@ return [
 
     'manifest_file' => 'sheets/manifest.json',
 
-    // Maximum accepted personal working-copy payload (bytes, decoded JSON).
-    'max_state_bytes' => (int) (env('HUBPN_MAX_STATE_BYTES') ?: 32 * 1024 * 1024),
+    // Maximum accepted personal working-copy payload (raw JSON body bytes).
+    // Also keep nginx client_max_body_size above this value.
+    'max_state_bytes' => (int) (env('HUBPN_MAX_STATE_BYTES') ?: 64 * 1024 * 1024),
 
     // Maximum number of added rows in a personal working copy.
     'max_added_rows' => (int) (env('HUBPN_MAX_ADDED_ROWS') ?: 200000),

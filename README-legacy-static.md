@@ -64,12 +64,13 @@ Laravel API (/api)
   └─ GET/PUT /hub-pn/settings, POST /hub-pn/settings/test   (admin only)
         │
         ▼
-SQLite / MySQL: users, settings, hub_pn_states, hub_pn_published, hub_pn_publishes
+SQLite / MySQL: users, settings, hub_pn_states, hub_pn_state_chunks, hub_pn_published, hub_pn_published_chunks, hub_pn_publishes
 ```
 
-- **Working copy** (`hub_pn_states`, one row per member): `{ version, baseRows, added: string[][], edits: { "<baseRow>": { "<col>": value } }, deleted: number[] }`.
-- **Published overlay** (`hub_pn_published`, singleton): same patch shape + `publishedAt` / `published_by`.
+- **Working copy** (`hub_pn_states`, one row per member): `{ version, baseRows, edits: { "<baseRow>": { "<col>": value } }, deleted: number[] }`; its `added` rows live in `hub_pn_state_chunks` (200 rows per chunk).
+- **Published overlay** (`hub_pn_published`, singleton): same patch shape + `publishedAt` / `published_by`; its `added` rows live in `hub_pn_published_chunks`.
   Publishing merges: local cell edits override remote cells, deleted base rows are unioned, remote added rows come first then local added rows, edits on deleted rows are pruned. Every publish is recorded in `hub_pn_publishes`.
+- **Large working copies** — added rows are saved, published, copied and served in chunks (`PatchStream` / `PatchChunks`), so tens of thousands of added rows do not exhaust PHP memory. `PUT /api/hub-pn/state` reads its raw JSON body (the capture-time Laravel JSON decode, `post_max_size` guard and input-trimming middleware are skipped for that route), and `GET /state`, `GET /published` stream their JSON. `POST /publish` returns only counts/timestamps; clients load the merged overlay with `GET /published`.
 - **Dataset files** — `backend/config/hubpn.php` reads from `HUBPN_DATA_PATH` (default `../data`, i.e. this repo's `data/` folder). When the backend is deployed without the files (for example inside the Logistic Bhubtian API), the files are downloaded once from `HUBPN_DATA_URL` (default the public GitHub Pages `data/` folder) and cached in `storage/app/private/hub-pn/data`.
 
 ---
@@ -172,7 +173,7 @@ All `/api/hub-pn/*` and `/api/auth/*` (except login) routes require
 | GET | `/api/hub-pn/published` | shared overlay patch |
 | POST | `/api/hub-pn/publish` | `{ message? }` → merges caller's state, clears it |
 | GET | `/api/hub-pn/state` | `{ state: { patch, counts, updated_at } \| null, base_rows, published_at }` |
-| PUT | `/api/hub-pn/state` | patch `{ added, edits, deleted }` (max 32 MB / 200k added rows) |
+| PUT | `/api/hub-pn/state` | patch `{ added, edits, deleted }` (max 64 MB / 200k added rows; streamed) |
 | DELETE | `/api/hub-pn/state` | clear working copy |
 | GET | `/api/hub-pn/settings` | admin: `{ portal_url, portal_username, portal_password_set, updated_at }` |
 | PUT | `/api/hub-pn/settings` | admin: `{ portal_url, portal_username, portal_password? }` |
