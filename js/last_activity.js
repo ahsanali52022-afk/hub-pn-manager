@@ -107,11 +107,52 @@
           var n = Number(String(val).replace(/,/g, ""));
           if (isFinite(n)) display = n.toLocaleString("en-PK");
         }
-        html += "<td style=\"" + cellStyle + "\">" + esc(display) + "</td>";
+        html += "<td class=\"la-click\" data-la-r=\"" + r + "\" data-la-c=\"" + c + "\" title=\"Click to view details\" style=\"" + cellStyle + "\">" + esc(display) + "</td>";
       }
       html += "</tr>";
     }
     bodyEl.innerHTML = html;
+  }
+
+  function openLastActivityDrill(r, c) {
+    var api = window.HubDashboard;
+    var row = filteredBody[r];
+    if (!api || typeof api.openTableDrill !== "function" || !row) return;
+    var headers = model.headers;
+    var labels = headers.map(function (h) { return String(h == null ? "" : h); });
+    var clickedVal = row[c];
+    var clickedLabel = labels[c] || ("Column " + (c + 1));
+    var rowLabel = String(row[0] == null ? "" : row[0]);
+    var shown = clickedVal;
+    if (c > 0 && clickedVal != null && String(clickedVal).trim() !== "" && !isNaN(Number(String(clickedVal).replace(/,/g, "")))) {
+      var num = Number(String(clickedVal).replace(/,/g, ""));
+      if (isFinite(num)) shown = num.toLocaleString("en-PK");
+    }
+    var cols = labels.map(function (label, idx) {
+      return { label: label, cls: idx === 0 ? "la-col-first" : "num" };
+    });
+    var rows = filteredBody.map(function (src) {
+      var out = [];
+      for (var i = 0; i < labels.length; i++) {
+        var v = src[i];
+        out.push(v == null ? "" : String(v));
+      }
+      return out;
+    });
+    var searchEl = document.getElementById("lastActivitySearch");
+    var q = searchEl ? String(searchEl.value || "").trim() : "";
+    api.openTableDrill({
+      title: "Last Activity — " + rowLabel + " · " + clickedLabel,
+      modalTitle: "Last Activity — " + rowLabel + " · " + clickedLabel,
+      sub: "Sheet last activity · Row: " + rowLabel + " · " + clickedLabel + ": " + shown +
+        (q ? " · search filter: \"" + q + "\"" : "") + " · clicked cell highlighted",
+      cols: cols,
+      rows: rows,
+      highlight: { r: r, c: c },
+      countLabel: "rows",
+      infoNote: q ? "search filter applied · clicked cell highlighted" : "full sheet · clicked cell highlighted",
+      csvName: "last-activity-drill.csv",
+    });
   }
 
   function applyFilter() {
@@ -162,6 +203,17 @@
     if (input) input.addEventListener("input", applyFilter);
     var btn = document.getElementById("lastActivityExportBtn");
     if (btn) btn.addEventListener("click", exportCsv);
+    var bodyEl = document.getElementById("lastActivityBody");
+    if (bodyEl) {
+      bodyEl.addEventListener("click", function (e) {
+        var td = e.target && e.target.closest ? e.target.closest("td[data-la-r][data-la-c]") : null;
+        if (!td) return;
+        var r = Number(td.getAttribute("data-la-r"));
+        var c = Number(td.getAttribute("data-la-c"));
+        if (!isFinite(r) || !isFinite(c)) return;
+        openLastActivityDrill(r, c);
+      });
+    }
     render();
   }
 

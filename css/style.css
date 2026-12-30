@@ -1021,6 +1021,23 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
 .pivot-drill-table td.drill-edit.drill-edited { background: #fde68a !important; font-weight: 600; }
 .pivot-drill-table td.drill-edit.drill-editing { padding: 2px 3px; box-shadow: inset 0 0 0 2px var(--primary); background: #fff !important; }
 .pivot-drill-table td.drill-edit.drill-saving { opacity: 0.65; }
+.pivot-drill-table td.drill-hl {
+  background: #fde68a !important;
+  color: #78350f;
+  font-weight: 800;
+  box-shadow: inset 0 0 0 2px #f59e0b;
+}
+.pivot-drill-table tr.drill-hl-row td { background: #fff7ed; }
+.pivot-drill-table tr.drill-hl-row td.drill-hl { background: #fde68a !important; }
+.pivot-drill-table td.la-col-first { font-weight: 650; }
+#lastActivityTable td.la-click { transition: background 0.1s ease; }
+#lastActivityTable td.la-click:hover {
+  background: #dbeafe !important;
+  color: #1e3a8a;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  box-shadow: inset 0 0 0 1px #93c5fd;
+}
 .drill-edit-input {
   width: 100%;
   min-width: 140px;
@@ -1033,6 +1050,44 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
   padding: 3px 5px;
   color: #0f172a;
 }
+
+/* clickable dashboard values (drill-down) */
+.kpi-click, .dleg-click, .dbar-click, .dfill-click, .dfact-click, .drow-click,
+.dnote-click, .donut-slice, .dchart-bar, .dchart-click { cursor: pointer; }
+.kpi-click { transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease; }
+.kpi-click:hover { transform: translateY(-1px); border-color: #a5b4fc; box-shadow: 0 4px 14px rgba(79, 70, 229, 0.16); }
+.kpi-click:hover .kpi-value { color: var(--primary-600, #4338ca); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.kpi-click:focus-visible, .dleg-click:focus-visible, .dbar-click:focus-visible, .dfill-click:focus-visible,
+.dfact-click:focus-visible, .dnote-click:focus-visible { outline: 2px solid var(--primary, #4f46e5); outline-offset: 2px; border-radius: 6px; }
+.dleg-click { border-radius: 6px; padding: 2px 4px; margin: 0 -4px; transition: background 0.12s ease; }
+.dleg-click:hover { background: #eff6ff; }
+.dleg-click:hover .dleg-name { color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
+.donut-slice { transition: opacity 0.12s ease; }
+.donut-slice:hover { opacity: 0.78; }
+.donut-center { cursor: pointer; }
+.donut-center:hover .donut-num { fill: #1d4ed8; text-decoration: underline; }
+.donut-center:hover .donut-sub { fill: #1d4ed8; }
+.dchart-bar { transition: opacity 0.12s ease; }
+.dchart-bar:hover { opacity: 0.82; }
+.dchart-click:hover { fill: #1d4ed8; text-decoration: underline; }
+.dbar-click { border-radius: 8px; padding: 3px 5px; margin: -3px -5px; transition: background 0.12s ease; }
+.dbar-click:hover { background: #f1f5ff; }
+.dbar-click:hover .dbar-label { color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
+.dbar-click:hover .dbar-track { box-shadow: inset 0 0 0 1px #c7d2fe; }
+.drow-click { cursor: pointer; }
+.dash-status-table tbody tr.drow-click:hover td { background: #eff6ff !important; }
+.dash-status-table tbody tr.drow-click:hover td,
+.dash-status-table tbody tr.drow-click:hover td strong { color: #1e3a8a; }
+.dfill-click { border-radius: 8px; padding: 3px 5px; margin: -3px -5px; transition: background 0.12s ease; }
+.dfill-click:hover { background: #f0fdf4; }
+.dfill-click:hover .dfill-label { color: #166534; text-decoration: underline; text-underline-offset: 2px; }
+.dfact-click { border-radius: 6px; padding-left: 4px; padding-right: 4px; margin: 0 -4px; transition: background 0.12s ease; }
+.dfact-click:hover { background: #eff6ff; }
+.dfact-click:hover strong { color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
+.dnote-click { color: #1d4ed8; text-decoration: underline dotted; text-underline-offset: 2px; }
+.dnote-click:hover { color: #1e40af; text-decoration: underline; }
+.dfact-html strong { display: inline; }
+.dfact-html .dnote-click { white-space: nowrap; }
 
 /* overview facts & fill rates */
 .dash-fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-bottom: 12px; }

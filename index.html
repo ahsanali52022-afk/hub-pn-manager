@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=16" />
+  <link rel="stylesheet" href="css/style.css?v=17" />
 </head>
 <body>
   <header class="topbar">
@@ -116,7 +116,7 @@
           <div class="card-head">
             <div>
               <h2>Full Data Dashboard</h2>
-              <p class="muted">Sheet <strong>all</strong> ke tamam rows (local add / edit / delete shamil) ka live summary — upar ke multi-select filters (kisi bhi column par) lagane par har KPI, chart aur table foran update hota hai.</p>
+              <p class="muted">Sheet <strong>all</strong> ke tamam rows (local add / edit / delete shamil) ka live summary — upar ke multi-select filters (kisi bhi column par) lagane par har KPI, chart aur table foran update hota hai. <strong>Kisi bhi value par click karein</strong> us ke matching rows drill-down modal me dekhne ke liye.</p>
               <p class="muted" id="dashUpdated">Dashboard loading…</p>
             </div>
             <div class="card-actions dash-actions">
@@ -412,8 +412,8 @@
             <li><strong>NOW() live hai</strong> — ageing, SLA, status dates har baar page load / recalc par current local date (<code>NOW()</code>) se calculate hote hain, is liye excel ke purane cached values se ageing har roz barhti hai.</li>
             <li><strong>Local rows (add / import)</strong> — tamam 30 formula columns (incl. <code>D</code>, <code>E</code>, <code>AT</code>, <code>BH</code>, <code>BP</code>, <code>BQ</code>) khud auto calculate ho kar IndexedDB me save hoti hain; <code>A</code> index auto-number hota hai. Local row me <code>D</code> <code>B</code> se derive hota hai aur <code>BO</code> khali ho to tracking formulas ke liye <code>B</code> use hota hai. Base rows par formula cells edit nahi hoti.</li>
             <li><strong>Publish (shared updates)</strong> — jab aap ke paas personal local changes hon (add / edit / delete), <strong>Publish</strong> button dabayein. App GitHub Contents API se aap ke changes ko repo <code>ahsanali52022-afk/hub-pn-manager</code> ki <code>data/published.json</code> me merge + commit karta hai; phir live site ke tamam visitors ko woh changes dikhte hain. Iske liye GitHub <strong>Fine-grained PAT</strong> chahiye: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → repository <code>ahsanali52022-afk/hub-pn-manager</code> select karein → Permissions → Repository permissions → <strong>Contents: Read and write</strong>. Token sirf <code>api.github.com</code> par bheja jata hai aur (agar aap checkbox tick karein) sirf isi browser ke localStorage me save hota hai — kisi shared PC par save na karein. Publish ke baad aap ke personal changes clear ho jate hain; published added rows table me lock icon ke sath <strong>read-only</strong> hoti hain (edit / delete nahi ho sakti) aur Reset par bhi barqarar rehti hain. Dubara Publish karne par pehle se published changes ke sath merge hota hai (naye edits override, deletes union, added rows append).</li>
-            <li><strong>Dashboard</strong> tab - poori <code>all</code> sheet ka live dashboard: KPI cards (shipments, unique CNs, total amount, deposit, average, tracked), status donut, monthly trend (Shipments / Amount), <strong>INPROCESS COD DATA</strong> pivot table (Excel format: <code>Count of cn</code>, Row Labels = main station BB, Jan-2026..Dec-2026 months, in-process statuses AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, (blank), #N/A, Grand Total; default Year 2026, dashboard filters ke sath live update; kisi bhi number, row label ya Grand Total par click karne par us ke underlying rows ek drill-down modal me khulte hain — paging aur CSV download ke sath; drill-down report me <code>clarence</code> (AQ), <code>Remark a</code> (AR) aur <code>clarence end</code> (AS) columns par click kar ke values seedha inline edit karein — Enter = save, Esc = cancel, aur change table + dashboard dono me live update hota hai), top origins, destinations, ageing buckets, brands, couriers, status details table aur data completeness/fill rates. Dashboard par <strong>multi-select full filters</strong> (search all columns, status, origin, destination, pick month, year, TYPE, brand, ageing bucket, pick date range, amount range, aur <strong>All-column filters</strong> — kisi bhi 71 columns par multi-select values; ek column me multiple values OR, alag columns AND) lagte hain aur har KPI/chart/table filtered data par update hota hai. Local add/edit/delete bhi shamil hote hain.</li>
-            <li><strong>Last Activity</strong> tab - master file ki <code>last activity</code> sheet alag view mein dikhati hai (source: <code>data/last_activity.js</code>).</li>
+            <li><strong>Dashboard</strong> tab - poori <code>all</code> sheet ka live dashboard: KPI cards (shipments, unique CNs, total amount, deposit, average, tracked), status donut, monthly trend (Shipments / Amount), <strong>INPROCESS COD DATA</strong> pivot table (Excel format: <code>Count of cn</code>, Row Labels = main station BB, Jan-2026..Dec-2026 months, in-process statuses AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, (blank), #N/A, Grand Total; default Year 2026, dashboard filters ke sath live update; kisi bhi number, row label ya Grand Total par click karne par us ke underlying rows ek drill-down modal me khulte hain — paging aur CSV download ke sath; drill-down report me <code>clarence</code> (AQ), <code>Remark a</code> (AR) aur <code>clarence end</code> (AS) columns par click kar ke values seedha inline edit karein — Enter = save, Esc = cancel, aur change table + dashboard dono me live update hota hai), top origins, destinations, ageing buckets, brands, couriers, status details table aur data completeness/fill rates. Dashboard par <strong>multi-select full filters</strong> (search all columns, status, origin, destination, pick month, year, TYPE, brand, ageing bucket, pick date range, amount range, aur <strong>All-column filters</strong> — kisi bhi 71 columns par multi-select values; ek column me multiple values OR, alag columns AND) lagte hain aur har KPI/chart/table filtered data par update hota hai. Local add/edit/delete bhi shamil hote hain. <strong>Dashboard ki har value clickable hai</strong> — KPI cards, status donut slices/legend, monthly chart bars/labels, top origins / destinations / brands / couriers, ageing buckets, status details rows, fill rates, data overview facts aur pivot — click karne par us value ke matching rows usi drill-down modal me khulte hain (dashboard filters applied, paging, CSV download, aur <code>clarence</code> / <code>Remark a</code> / <code>clarence end</code> inline edit; published rows read-only).</li>
+            <li><strong>Last Activity</strong> tab - master file ki <code>last activity</code> sheet alag view mein dikhati hai (source: <code>data/last_activity.js</code>). Table ki kisi bhi value (row label ya number) par click karne par us row/column ka drill-down usi modal me khulta hai; clicked cell highlight hota hai aur search filter apply rehta hai (paging + CSV download ke sath).</li>
             <li>Data static files se load hota hai (GitHub Pages) - koi server ya login required nahi.</li>
           </ul>
         </article>
@@ -715,13 +715,13 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=16"></script>
-  <script src="js/formulas.js?v=16"></script>
-  <script src="data/last_activity.js?v=16"></script>
-  <script src="js/last_activity.js?v=16"></script>
-  <script src="js/multiselect.js?v=16"></script>
-  <script src="js/publish.js?v=16"></script>
-  <script src="js/app.js?v=16"></script>
-  <script src="js/dashboard.js?v=16"></script>
+  <script src="js/engine.js?v=17"></script>
+  <script src="js/formulas.js?v=17"></script>
+  <script src="data/last_activity.js?v=17"></script>
+  <script src="js/last_activity.js?v=17"></script>
+  <script src="js/multiselect.js?v=17"></script>
+  <script src="js/publish.js?v=17"></script>
+  <script src="js/app.js?v=17"></script>
+  <script src="js/dashboard.js?v=17"></script>
 </body>
 </html>

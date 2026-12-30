@@ -215,6 +215,139 @@
     return idxByX;
   }
 
+  /* ============================================================
+   * Clickable dashboard values → drill-down payloads
+   * Every clickable element carries data-dd = JSON payload describing
+   * which rows to show when clicked. Rows always respect dashboard filters.
+   * ============================================================ */
+  function ddAttr(payload) {
+    return ` data-dd="${esc(JSON.stringify(payload))}"`;
+  }
+  function ddClickAttrs(payload, tip) {
+    return ddAttr(payload) + ` role="button" tabindex="0" title="${esc(tip || "Click to view matching rows")}"`;
+  }
+  function colHeader(engine, x) {
+    const c = colMap(engine)[x];
+    if (c === undefined || c < 0) return "";
+    return (engine.cols[c] && engine.cols[c].header) || "";
+  }
+  function colFullLabel(engine, x) {
+    const h = colHeader(engine, x);
+    return x + (h ? " · " + h : "");
+  }
+  function allDrillRefs(engine, refs) {
+    if (refs) return refs;
+    const out = [];
+    const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      out.push(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) out.push(engine.nBase + li);
+    return out;
+  }
+  function drillSpecForPayload(engine, payload) {
+    if (!payload || !lastData) return null;
+    const k = payload.k;
+    const map = colMap(engine);
+    const base = allDrillRefs(engine, lastRefs);
+    const filterNote = hasActiveDashFilters() ? "Dashboard filters applied" : "Full data (no filters)";
+    if (k === "all") {
+      return {
+        title: payload.title || (hasActiveDashFilters() ? "Filtered rows" : "All rows"),
+        desc: (payload.desc || "All matching rows") + " · " + filterNote,
+        refs: base,
+      };
+    }
+    const cOf = (x) => { const c = map[x]; return c === undefined ? -1 : c; };
+    const pv = (ref, c) => (c >= 0 ? pivotRowValue(engine, ref, c) : "");
+    let match = null;
+    let title = "";
+    let desc = "";
+    if (k === "nonblank") {
+      const x = String(payload.x || "");
+      const c = cOf(x);
+      if (c < 0) return null;
+      match = (ref) => pv(ref, c) !== "";
+      title = payload.title || `Non-empty: ${colFullLabel(engine, x)}`;
+      desc = payload.desc || `Rows where Column ${x} (${colHeader(engine, x) || x}) is not empty`;
+    } else if (k === "eq") {
+      const x = String(payload.x || "");
+      const c = cOf(x);
+      if (c < 0) return null;
+      const v = payload.v == null ? "" : String(payload.v);
+      const vLabel = v === "" ? "(blank)" : v;
+      match = (ref) => pv(ref, c) === v;
+      title = payload.title || `${colFullLabel(engine, x)}: ${vLabel}`;
+      desc = payload.desc || `Column ${x} = ${vLabel}`;
+    } else if (k === "in") {
+      const x = String(payload.x || "");
+      const c = cOf(x);
+      if (c < 0) return null;
+      const vals = Array.isArray(payload.vals) ? payload.vals.map((v) => String(v == null ? "" : v)) : [];
+      const set = new Set(vals);
+      match = (ref) => set.has(pv(ref, c));
+      const labels = vals.map((v) => (v === "" ? "(blank)" : v));
+      title = payload.title || `${colFullLabel(engine, x)}: ${labels.length} values`;
+      desc = payload.desc || `Column ${x} = ${labels.join(", ")}`;
+    } else if (k === "statusOther") {
+      const rest = (lastData.statuses || []).slice(9);
+      if (!rest.length) return null;
+      const set = new Set(rest.map((s) => s.key));
+      const c = cOf("P");
+      if (c < 0) return null;
+      const labels = rest.map((s) => s.label);
+      match = (ref) => set.has(pv(ref, c));
+      title = payload.title || `Other statuses (${rest.length})`;
+      desc = payload.desc || `Column P status = ${labels.join(", ")}`;
+    } else if (k === "age") {
+      const c = cOf("T");
+      if (c < 0) return null;
+      const wanted = String(payload.v == null ? "" : payload.v);
+      match = (ref) => {
+        const bi = ageBucketIndex(pv(ref, c));
+        return (bi === -1 ? "unknown" : String(bi)) === wanted;
+      };
+      title = payload.title || `Ageing: ${ageingLabel(wanted)}`;
+      desc = payload.desc || "Column T ageing bucket";
+    } else if (k === "month") {
+      const c = cOf("R");
+      if (c < 0) return null;
+      const v = String(payload.v == null ? "" : payload.v);
+      const m = (lastData.months || []).find((x) => x.key === v);
+      match = (ref) => pv(ref, c) === v;
+      title = payload.title || `Pick Month: ${m ? m.labelFull : v}`;
+      desc = payload.desc || `Column R Pick Month = ${v}`;
+    } else if (k === "pickYear") {
+      const c = cOf("R");
+      if (c < 0) return null;
+      const v = String(payload.v == null ? "" : payload.v);
+      match = (ref) => {
+        const pm = parseMonth(pv(ref, c));
+        return !!pm && String(pm.y) === v;
+      };
+      title = payload.title || `Year ${v}`;
+      desc = payload.desc || `Column R Pick Month year = ${v}`;
+    } else if (k === "iso") {
+      const x = String(payload.x || "");
+      const c = cOf(x);
+      if (c < 0) return null;
+      match = (ref) => isIsoDate(pv(ref, c));
+      title = payload.title || `Valid dates: ${colFullLabel(engine, x)}`;
+      desc = payload.desc || `Rows where Column ${x} (${colHeader(engine, x) || x}) has a valid date`;
+    } else {
+      return null;
+    }
+    const refs = [];
+    for (let i = 0; i < base.length; i++) {
+      const ref = base[i];
+      if (match(ref)) refs.push(ref);
+    }
+    return { title, desc: desc + " · " + filterNote, refs };
+  }
+
   function hasActiveDashFilters() {
     for (const k in FILTER_DEFAULTS) {
       if (Array.isArray(FILTER_DEFAULTS[k])) {
@@ -623,6 +756,7 @@
     ];
     const fillRates = fillDefs.filter(([, d]) => d).map(([label, d]) => ({
       label: label + " (" + d.x + ")",
+      x: d.x,
       header: d.header,
       filled: d.fill,
       total: totalRows,
@@ -1097,18 +1231,19 @@
     const fCount = activeFilterCount();
     const hasLocalChanges = cs.added || cs.edited || cs.deleted;
     const localNote = hasLocalChanges ? ` · local: +${fmtInt(cs.added)} / ${fmtInt(cs.edited)} edit / ${fmtInt(cs.deleted)} del` : "";
+    const shipmentLabel = fCount ? "Filtered Shipments" : "Total Shipments";
     const kpis = [
-      { label: fCount ? "Filtered Shipments" : "Total Shipments", value: fmtInt(d.totalRows), note: (fCount ? `of ${fmtInt(d.universeRows)} rows · ${fmtInt(d.universeRows - d.totalRows)} filtered out` : `${fmtInt(engine.nBase)} original sheet rows`) + localNote },
-      { label: "Unique CNs", value: fmtInt(d.uniqueCns), note: "Tracking CNs: " + fmtInt(d.trackingRows) },
-      { label: "Total Amount", value: fmtMoneyCompact(d.amountSum), note: fmtMoneyFull(d.amountSum) },
-      { label: "Deposit Received", value: fmtMoneyCompact(d.depositSum), note: "Outstanding: " + fmtMoneyCompact(d.amountSum - d.depositSum) },
-      { label: "Avg Amount / Row", value: "Rs " + fmtInt(d.avgAmount), note: "Max single: " + fmtMoneyFull(d.amountMax) },
-      { label: "Tracked Shipments", value: fmtInt(d.trackingRows), note: fmtPct(d.trackingRows, d.totalRows) + " of rows · DeliveryDate " + fmtInt(d.deliveryRows) },
+      { label: shipmentLabel, value: fmtInt(d.totalRows), note: (fCount ? `of ${fmtInt(d.universeRows)} rows · ${fmtInt(d.universeRows - d.totalRows)} filtered out` : `${fmtInt(engine.nBase)} original sheet rows`) + localNote, dd: { k: "all", title: shipmentLabel, desc: fCount ? "Rows matching current dashboard filters" : "All rows in the dashboard" } },
+      { label: "Unique CNs", value: fmtInt(d.uniqueCns), note: "Tracking CNs: " + fmtInt(d.trackingRows), dd: { k: "nonblank", x: "B", title: "Unique CNs", desc: `Rows with a CN (Column B) · unique CNs: ${fmtInt(d.uniqueCns)}` } },
+      { label: "Total Amount", value: fmtMoneyCompact(d.amountSum), note: fmtMoneyFull(d.amountSum), dd: { k: "nonblank", x: "K", title: "Total Amount", desc: `Rows with Amount (Column K) · total: ${fmtMoneyFull(d.amountSum)}` } },
+      { label: "Deposit Received", value: fmtMoneyCompact(d.depositSum), note: "Outstanding: " + fmtMoneyCompact(d.amountSum - d.depositSum), dd: { k: "nonblank", x: "L", title: "Deposit Received", desc: `Rows with Deposit Received (Column L) · total: ${fmtMoneyFull(d.depositSum)}` } },
+      { label: "Avg Amount / Row", value: "Rs " + fmtInt(d.avgAmount), note: "Max single: " + fmtMoneyFull(d.amountMax), dd: { k: "all", title: "Avg Amount / Row", desc: "All rows used for the average amount" } },
+      { label: "Tracked Shipments", value: fmtInt(d.trackingRows), note: fmtPct(d.trackingRows, d.totalRows) + " of rows · DeliveryDate " + fmtInt(d.deliveryRows), dd: { k: "nonblank", x: "BO", title: "Tracked Shipments", desc: "Rows with Tracking CN (Column BO)" } },
     ];
     const host = $("dashKpis");
     if (host) {
       host.innerHTML = kpis.map((k) =>
-        `<div class="kpi dash-kpi">` +
+        `<div class="kpi dash-kpi kpi-click"${ddClickAttrs(k.dd, "Click to view matching rows — " + k.label)}>` +
           `<div class="kpi-label">${esc(k.label)}</div>` +
           `<div class="kpi-value" title="${esc(k.value)}">${esc(k.value)}</div>` +
           `<div class="kpi-note">${esc(k.note)}</div>` +
@@ -1120,11 +1255,11 @@
   function renderStatusDonut(d) {
     const top = d.statuses.slice(0, 9);
     const rest = d.statuses.slice(9);
-    const slices = top.map((s, i) => ({ label: s.label, n: s.n, amt: s.amt, color: STATUS_PALETTE[i] }));
+    const slices = top.map((s, i) => ({ label: s.label, n: s.n, amt: s.amt, color: STATUS_PALETTE[i], dd: { k: "eq", x: "P", v: s.key } }));
     if (rest.length) {
       let n = 0, amt = 0;
       for (const s of rest) { n += s.n; amt += s.amt; }
-      slices.push({ label: "Other (" + rest.length + ")", n, amt, color: OTHER_COLOR, other: true });
+      slices.push({ label: "Other (" + rest.length + ")", n, amt, color: OTHER_COLOR, other: true, dd: { k: "statusOther" } });
     }
     const sum = slices.reduce((a, s) => a + s.n, 0) || 1;
     const R = 70;
@@ -1134,27 +1269,29 @@
     for (const s of slices) {
       const len = (s.n / sum) * C;
       if (len <= 0) continue;
-      const tip = `${s.label}: ${fmtShipments(s.n)} (${fmtPct(s.n, sum)}) · Rs ${fmtInt(s.amt)}`;
+      const tip = `${s.label}: ${fmtShipments(s.n)} (${fmtPct(s.n, sum)}) · Rs ${fmtInt(s.amt)} · click to view rows`;
       circles += `<circle cx="100" cy="100" r="${R}" fill="none" stroke="${s.color}" stroke-width="26" ` +
         `stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" ` +
-        `transform="rotate(-90 100 100)"><title>${esc(tip)}</title></circle>`;
+        `transform="rotate(-90 100 100)" class="donut-slice"${ddAttr(s.dd)}><title>${esc(tip)}</title></circle>`;
       off += len;
     }
     const donutHost = $("dashStatusDonut");
     if (donutHost) {
+      const centerDd = ` class="donut-center"${ddAttr({ k: "all", title: "Status Breakdown — Total", desc: "All rows matching current dashboard filters" })}`;
       donutHost.innerHTML = d.totalRows
         ? `<svg viewBox="0 0 200 200" role="img" aria-label="Shipments by status">` +
             `<circle cx="100" cy="100" r="${R}" fill="none" stroke="#eef2f7" stroke-width="26"/>` +
             circles +
+            `<g${centerDd}><title>Click to view all ${esc(fmtInt(d.totalRows))} rows</title>` +
             `<text x="100" y="96" text-anchor="middle" class="donut-num">${esc(fmtCompactInt(sum))}</text>` +
-            `<text x="100" y="114" text-anchor="middle" class="donut-sub">Shipments</text>` +
+            `<text x="100" y="114" text-anchor="middle" class="donut-sub">Shipments</text></g>` +
           `</svg>`
         : `<p class="muted" style="padding:20px 0">No rows match the current filters.</p>`;
     }
     const legHost = $("dashStatusLegend");
     if (legHost) {
       legHost.innerHTML = slices.map((s) =>
-        `<div class="dleg" title="${esc(s.label + ": " + fmtInt(s.n) + " shipments · " + fmtPct(s.n, sum) + " · Rs " + fmtInt(s.amt))}">` +
+        `<div class="dleg dleg-click"${ddClickAttrs(s.dd, s.label + ": " + fmtInt(s.n) + " shipments · " + fmtPct(s.n, sum) + " · Rs " + fmtInt(s.amt) + " — click to view rows")}>` +
           `<span class="dleg-dot" style="background:${s.color}"></span>` +
           `<span class="dleg-name">${esc(s.label)}</span>` +
           `<span class="dleg-count">${fmtInt(s.n)}</span>` +
@@ -1201,13 +1338,14 @@
       const h = Math.max(0.5, (v / max) * ph);
       const x = ml + i * bw + (bw - barW) / 2;
       const y = mt + ph - h;
-      const tip = `${m.labelFull}: ${fmtShipments(m.n)} · Rs ${fmtInt(m.amt)}`;
+      const tip = `${m.labelFull}: ${fmtShipments(m.n)} · Rs ${fmtInt(m.amt)} · click to view rows`;
+      const mdd = ` class="dchart-bar"${ddAttr({ k: "month", v: m.key })}`;
       svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" ` +
-        `rx="3" fill="url(#dashBarGrad)"><title>${esc(tip)}</title></rect>`;
+        `rx="3" fill="url(#dashBarGrad)"${mdd}><title>${esc(tip)}</title></rect>`;
       const cx = ml + i * bw + bw / 2;
       const ly = mt + ph + 15;
       svg += `<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="end" ` +
-        `transform="rotate(-42 ${cx.toFixed(1)} ${ly.toFixed(1)})" class="dchart-xlabel">${esc(m.short)}</text>`;
+        `transform="rotate(-42 ${cx.toFixed(1)} ${ly.toFixed(1)})" class="dchart-xlabel dchart-click"${ddAttr({ k: "month", v: m.key })}>${esc(m.short)}</text>`;
     });
     svg += `</svg>`;
     host.innerHTML = svg;
@@ -1215,12 +1353,13 @@
     const peakIdx = vals.indexOf(rawMax);
     const peak = months[peakIdx];
     if (note) {
+      const peakAttrs = ` class="dnote-click"${ddClickAttrs({ k: "month", v: peak.key }, "Click to view " + peak.labelFull + " rows")}`;
       if (metric === "amount") {
         const avg = d.amountSum / months.length;
-        note.innerHTML = `Peak amount month: <strong>${esc(peak.labelFull)}</strong> — ${fmtMoneyFull(peak.amt)} · Avg/month: ${fmtMoneyCompact(avg)}`;
+        note.innerHTML = `Peak amount month: <strong${peakAttrs}>${esc(peak.labelFull)}</strong> — ${fmtMoneyFull(peak.amt)} · Avg/month: ${fmtMoneyCompact(avg)}`;
       } else {
         const total = months.reduce((a, m) => a + m.n, 0);
-        note.innerHTML = `Peak month: <strong>${esc(peak.labelFull)}</strong> — ${esc(fmtShipments(peak.n))} · Avg/month: ${fmtInt(total / months.length)}`;
+        note.innerHTML = `Peak month: <strong${peakAttrs}>${esc(peak.labelFull)}</strong> — ${esc(fmtShipments(peak.n))} · Avg/month: ${fmtInt(total / months.length)}`;
       }
     }
   }
@@ -1239,7 +1378,11 @@
       const width = Math.max(1.2, (it.n / max) * 100);
       const tip = `${it.label}: ${fmtShipments(it.n)} (${fmtPct(it.n, total)}) · Rs ${fmtInt(it.amt)}`;
       const bg = it.color || opts.color || "";
-      return `<div class="dbar" title="${esc(tip)}">` +
+      const payload = opts.drill ? opts.drill(it, i) : null;
+      const dd = payload ? ddAttr(payload) + ` role="button" tabindex="0"` : "";
+      const clickCls = payload ? " dbar-click" : "";
+      const clickTip = payload ? " · click to view rows" : "";
+      return `<div class="dbar${clickCls}"${dd} title="${esc(tip + clickTip)}">` +
         `<div class="dbar-head">` +
           `<span class="dbar-label">${opts.rank ? `<span class="dbar-rank">${i + 1}</span>` : ""}${esc(it.label)}</span>` +
           `<span class="dbar-val">${fmtInt(it.n)}<small>${fmtPct(it.n, total)}</small></span>` +
@@ -1257,7 +1400,7 @@
     const total = d.totalRows || 1;
     const rows = d.statuses.map((s) => {
       const avg = s.n ? s.amt / s.n : 0;
-      return `<tr>` +
+      return `<tr class="drow-click"${ddClickAttrs({ k: "eq", x: "P", v: s.key }, "Status " + s.label + " — click to view " + fmtInt(s.n) + " rows")}>` +
         `<td><span class="sdot" style="background:${colorByKey.get(s.key)}"></span><strong>${esc(s.label)}</strong></td>` +
         `<td class="num">${fmtInt(s.n)}</td>` +
         `<td class="num">${fmtPct(s.n, total)}</td>` +
@@ -1266,7 +1409,7 @@
       `</tr>`;
     }).join("");
     const avgTotal = d.totalRows ? d.amountSum / d.totalRows : 0;
-    const foot = `<tr>` +
+    const foot = `<tr class="drow-click"${ddClickAttrs({ k: "all", title: "Status Details — Total", desc: "All rows matching current dashboard filters" }, "Total — click to view " + fmtInt(d.totalRows) + " rows")}>` +
       `<td>Total</td>` +
       `<td class="num">${fmtInt(d.totalRows)}</td>` +
       `<td class="num">${d.totalRows ? "100.0%" : "0.0%"}</td>` +
@@ -1287,33 +1430,45 @@
     const changeText = hasChanges
       ? `+${fmtInt(cs.added)} added · ${fmtInt(cs.edited)} edited · ${fmtInt(cs.deleted)} deleted`
       : "None (original sheet data)";
-    const yText = d.years.length ? d.years.map(([y, n]) => `${y}: ${fmtInt(n)}`).join(" · ") : "—";
+    const yHtml = d.years.length
+      ? d.years.map(([y, n]) => {
+          const yr = String(y);
+          const dd = { k: "pickYear", v: yr, title: "Year " + yr, desc: `Pick Month (Column R) year = ${yr}` };
+          return `<span class="dnote-click"${ddClickAttrs(dd, "Year " + yr + ": " + fmtInt(n) + " rows — click to view rows")}>${esc(yr)}: ${fmtInt(n)}</span>`;
+        }).join(" · ")
+      : "—";
     const fs = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
     const formulaText = fs.loaded
       ? `Live ✓ · NOW() = ${fs.nowDate} (serial ${fs.now}) · recalc ${fmtInt(ms)} ms`
       : "Not loaded";
     const fCount = activeFilterCount();
     const facts = [
-      ["Sheet / source", `${engine.meta ? engine.meta.sheet : "all"} · ${(engine.meta && engine.meta.sourceFile) || "master hub pn 10-oct-26.xlsx"}`],
-      ["Rows in dashboard", `${fmtInt(d.totalRows)} of ${fmtInt(d.universeRows)}${fCount ? ` · ${fCount} filter(s) active` : " · no filters"}`],
-      ["Pick Date range", d.pickMin && d.pickMax ? `${d.pickMin} → ${d.pickMax}` : "—"],
-      ["Booking Date range", d.bookingMin && d.bookingMax ? `${d.bookingMin} → ${d.bookingMax}` : "—"],
-      ["Last Activity range", d.lastMin && d.lastMax ? `${d.lastMin} → ${d.lastMax}` : "—"],
-      ["Year split (Pick Date)", yText],
-      ["Unique Origins / Destinations", `${fmtInt(d.origins.unique)} / ${fmtInt(d.destinations.unique)}`],
-      ["Amount range", d.totalRows ? `${fmtMoneyFull(d.minAmount)} → ${fmtMoneyFull(d.amountMax)}` : "—"],
-      ["Deposit received rows", `${fmtInt(d.depositCount)} (${fmtPct(d.depositCount, d.totalRows)}) · ${fmtMoneyCompact(d.depositSum)}`],
-      ["Tracking data (BO CN)", `${fmtInt(d.trackingRows)} (${fmtPct(d.trackingRows, d.totalRows)}) · DeliveryDate ${fmtInt(d.deliveryRows)}`],
-      ["Local changes", changeText],
-      ["Live formulas", formulaText],
+      { label: "Sheet / source", val: `${engine.meta ? engine.meta.sheet : "all"} · ${(engine.meta && engine.meta.sourceFile) || "master hub pn 10-oct-26.xlsx"}` },
+      { label: "Rows in dashboard", val: `${fmtInt(d.totalRows)} of ${fmtInt(d.universeRows)}${fCount ? ` · ${fCount} filter(s) active` : " · no filters"}`, dd: { k: "all", title: "Rows in dashboard", desc: "All rows matching current dashboard filters" } },
+      { label: "Pick Date range", val: d.pickMin && d.pickMax ? `${d.pickMin} → ${d.pickMax}` : "—", dd: d.pickMin && d.pickMax ? { k: "iso", x: "Q", title: "Pick Date range", desc: `Rows with a valid Pick Date (Column Q) · ${d.pickMin} → ${d.pickMax}` } : null },
+      { label: "Booking Date range", val: d.bookingMin && d.bookingMax ? `${d.bookingMin} → ${d.bookingMax}` : "—", dd: d.bookingMin && d.bookingMax ? { k: "iso", x: "J", title: "Booking Date range", desc: `Rows with a valid Booking Date (Column J) · ${d.bookingMin} → ${d.bookingMax}` } : null },
+      { label: "Last Activity range", val: d.lastMin && d.lastMax ? `${d.lastMin} → ${d.lastMax}` : "—", dd: d.lastMin && d.lastMax ? { k: "iso", x: "V", title: "Last Activity range", desc: `Rows with a valid Last Activity (Column V) · ${d.lastMin} → ${d.lastMax}` } : null },
+      { label: "Year split (Pick Date)", val: yHtml, html: true },
+      { label: "Unique Origins / Destinations", val: `${fmtInt(d.origins.unique)} / ${fmtInt(d.destinations.unique)}` },
+      { label: "Amount range", val: d.totalRows ? `${fmtMoneyFull(d.minAmount)} → ${fmtMoneyFull(d.amountMax)}` : "—", dd: d.totalRows ? { k: "nonblank", x: "K", title: "Amount range", desc: `Rows with Amount (Column K) · range ${fmtMoneyFull(d.minAmount)} → ${fmtMoneyFull(d.amountMax)}` } : null },
+      { label: "Deposit received rows", val: `${fmtInt(d.depositCount)} (${fmtPct(d.depositCount, d.totalRows)}) · ${fmtMoneyCompact(d.depositSum)}`, dd: { k: "nonblank", x: "L", title: "Deposit received rows", desc: "Rows with Deposit Received (Column L)" } },
+      { label: "Tracking data (BO CN)", val: `${fmtInt(d.trackingRows)} (${fmtPct(d.trackingRows, d.totalRows)}) · DeliveryDate ${fmtInt(d.deliveryRows)}`, dd: { k: "nonblank", x: "BO", title: "Tracking data (BO CN)", desc: "Rows with Tracking CN (Column BO)" } },
+      { label: "Local changes", val: changeText },
+      { label: "Live formulas", val: formulaText },
     ];
-    host.innerHTML = facts.map(([label, val]) =>
-      `<div class="dfact"><span>${esc(label)}</span><strong>${esc(val)}</strong></div>`
-    ).join("");
+    host.innerHTML = facts.map((f) => {
+      const attrs = f.dd ? ddClickAttrs(f.dd, "Click to view matching rows — " + f.label) : "";
+      const cls = "dfact" + (f.dd ? " dfact-click" : "") + (f.html ? " dfact-html" : "");
+      const inner = f.html ? f.val : esc(f.val);
+      return `<div class="${cls}"${attrs}><span>${esc(f.label)}</span><strong>${inner}</strong></div>`;
+    }).join("");
 
     fillHost.innerHTML = d.fillRates.map((f) => {
       const cls = f.pct >= 80 ? "" : f.pct >= 30 ? " warn" : " low";
-      return `<div class="dfill" title="${esc(f.label + ": " + fmtInt(f.filled) + " / " + fmtInt(f.total) + " rows")}">` +
+      const title = f.label + ": " + fmtInt(f.filled) + " / " + fmtInt(f.total) + " rows";
+      const dd = f.x ? { k: "nonblank", x: f.x, title: "Fill rate — " + f.label, desc: `Rows where ${f.label} is filled (${fmtInt(f.filled)} of ${fmtInt(f.total)})` } : null;
+      const attrs = dd ? ddClickAttrs(dd, title + " — click to view filled rows") : ` title="${esc(title)}"`;
+      return `<div class="dfill${dd ? " dfill-click" : ""}"${attrs}>` +
         `<div class="dfill-head"><span class="dfill-label">${esc(f.label)}</span>` +
         `<span class="dfill-val">${fmtInt(f.filled)} · ${f.pct.toFixed(1)}%</span></div>` +
         `<div class="dfill-track"><div class="dfill-bar${cls}" style="width:${Math.max(0.6, Math.min(100, f.pct)).toFixed(1)}%"></div></div>` +
@@ -1456,9 +1611,14 @@
     const engine = window.hubpnEngine;
     if (!engine) return;
     drillEditing = null;
+    const mode = drill.mode || "rows";
+    const editHint = document.querySelector("#pivotDrillModal .drill-edit-hint");
+    if (editHint) editHint.hidden = mode === "table";
     const map = colMap(engine);
-    const cols = PIVOT_DRILL_COLS.map((c) => ({ x: c.x, label: c.label, cls: c.cls, c: map[c.x], edit: !!c.edit }));
-    const total = drill.refs.length;
+    const cols = mode === "table"
+      ? (drill.tableCols || []).map((c) => ({ label: c.label || "", cls: c.cls || "" }))
+      : PIVOT_DRILL_COLS.map((c) => ({ x: c.x, label: c.label, cls: c.cls, c: map[c.x], edit: !!c.edit }));
+    const total = mode === "table" ? (drill.tableRows || []).length : drill.refs.length;
     const pages = Math.max(1, Math.ceil(total / drill.pageSize));
     if (drill.page > pages) drill.page = pages;
     if (drill.page < 1) drill.page = 1;
@@ -1467,7 +1627,7 @@
 
     let html = `<thead><tr>` +
       cols.map((c) => {
-        const thCls = c.cls + (c.edit ? " drill-edit-h" : "");
+        const thCls = (c.cls || "") + (c.edit ? " drill-edit-h" : "");
         const editTitle = c.edit ? ` title="Column ${esc(c.x)} — click any cell to edit"` : "";
         const mark = c.edit ? ` <span class="drill-edit-mark" aria-hidden="true">✎</span>` : "";
         return `<th class="${thCls}"${editTitle}>${esc(c.label)}${mark}</th>`;
@@ -1475,6 +1635,18 @@
       `</tr></thead><tbody>`;
     if (!total) {
       html += `<tr><td colspan="${cols.length}" class="muted" style="text-align:center;padding:18px">No rows.</td></tr>`;
+    } else if (mode === "table") {
+      const hl = drill.highlight || null;
+      for (let k = start; k < end; k++) {
+        const row = (drill.tableRows && drill.tableRows[k]) || [];
+        const hlRow = hl && hl.r === k;
+        html += `<tr${hlRow ? ` class="drill-hl-row"` : ""}>` + cols.map((c, ci) => {
+          let v = row[ci];
+          if (v == null) v = "";
+          const cls = [c.cls || "", hlRow && hl.c === ci ? "drill-hl" : ""].filter(Boolean).join(" ");
+          return `<td${cls ? ` class="${cls}"` : ""}>${esc(v)}</td>`;
+        }).join("") + `</tr>`;
+      }
     } else {
       for (let k = start; k < end; k++) {
         const ref = drill.refs[k];
@@ -1499,11 +1671,14 @@
     if (table) table.innerHTML = html;
 
     const countEl = $("pivotDrillCount");
-    if (countEl) countEl.textContent = fmtShipments(total);
+    if (countEl) countEl.textContent = mode === "table"
+      ? fmtInt(total) + " " + (drill.countLabel || "rows")
+      : fmtShipments(total);
     const infoEl = $("pivotDrillInfo");
     if (infoEl) {
       infoEl.textContent = total
-        ? `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} · sheet order · dashboard filters applied`
+        ? `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} · ` +
+          (mode === "table" ? (drill.infoNote || "row order") : "sheet order · dashboard filters applied")
         : "No matching rows.";
     }
     const pageEl = $("pivotDrillPage");
@@ -1604,6 +1779,72 @@
     }
   }
 
+  function showDrillModal() {
+    const modal = $("pivotDrillModal");
+    if (!modal) return;
+    renderPivotDrill();
+    modal.hidden = false;
+    document.body.style.overflow = "hidden";
+  }
+
+  function openRowsDrill(cfg) {
+    if (!$("pivotDrillModal")) return;
+    drill = {
+      mode: "rows",
+      refs: cfg.refs || [],
+      page: 1,
+      pageSize: cfg.pageSize || PIVOT_DRILL_PAGE,
+      title: cfg.title || "Rows",
+      desc: cfg.desc || "",
+    };
+    const titleEl = $("pivotDrillTitle");
+    if (titleEl) titleEl.textContent = cfg.modalTitle || cfg.title || "Rows";
+    const subEl = $("pivotDrillSub");
+    if (subEl) subEl.textContent = cfg.sub || cfg.desc || "";
+    showDrillModal();
+  }
+
+  function openTableDrill(cfg) {
+    if (!$("pivotDrillModal")) return;
+    drill = {
+      mode: "table",
+      refs: null,
+      tableCols: cfg.cols || [],
+      tableRows: cfg.rows || [],
+      highlight: cfg.highlight || null,
+      page: 1,
+      pageSize: cfg.pageSize || PIVOT_DRILL_PAGE,
+      title: cfg.title || "Details",
+      desc: cfg.desc || "",
+      csvName: cfg.csvName || "",
+      countLabel: cfg.countLabel || "rows",
+      infoNote: cfg.infoNote || "",
+    };
+    const titleEl = $("pivotDrillTitle");
+    if (titleEl) titleEl.textContent = cfg.modalTitle || cfg.title || "Details";
+    const subEl = $("pivotDrillSub");
+    if (subEl) subEl.textContent = cfg.sub || "";
+    showDrillModal();
+  }
+
+  function openValueDrill(payload) {
+    const engine = window.hubpnEngine;
+    if (!engine || !lastData || !$("pivotDrillModal")) return;
+    const spec = drillSpecForPayload(engine, payload);
+    if (!spec) return;
+    openRowsDrill({
+      refs: spec.refs,
+      title: spec.title,
+      modalTitle: "Dashboard — " + spec.title,
+      sub: `Dashboard drill-down · ${spec.desc}`,
+    });
+  }
+
+  function parseDdPayload(el) {
+    if (!el) return null;
+    try { return JSON.parse(el.getAttribute("data-dd") || "null"); } catch (err) { return null; }
+  }
+
   function openPivotDrill(cell) {
     const engine = window.hubpnEngine;
     const modal = $("pivotDrillModal");
@@ -1629,20 +1870,14 @@
     if (month) descParts.push(`Pick Month: ${month}`);
     if (hasStatus) descParts.push(`Status: ${statusLabel}`);
     if (!hub && !month && !hasStatus) descParts.push("All in-process rows");
-    drill = {
+    const desc = descParts.join(" · ") + ` · Year ${p.year}`;
+    openRowsDrill({
       refs,
-      page: 1,
-      pageSize: PIVOT_DRILL_PAGE,
       title: label,
-      desc: descParts.join(" · ") + ` · Year ${p.year}`,
-    };
-    const titleEl = $("pivotDrillTitle");
-    if (titleEl) titleEl.textContent = "INPROCESS COD DATA — " + label;
-    const subEl = $("pivotDrillSub");
-    if (subEl) subEl.textContent = `Count of cn · ${drill.desc} · Column BB main station / R Pick Month / P status`;
-    renderPivotDrill();
-    modal.hidden = false;
-    document.body.style.overflow = "hidden";
+      desc,
+      modalTitle: "INPROCESS COD DATA — " + label,
+      sub: `Count of cn · ${desc} · Column BB main station / R Pick Month / P status`,
+    });
   }
 
   function closePivotDrill() {
@@ -1672,21 +1907,33 @@
   }
 
   async function downloadPivotDrillCsv() {
-    if (!drill || !drill.refs.length) return;
+    if (!drill) return;
     const engine = window.hubpnEngine;
     if (!engine) return;
-    const refs = drill.refs;
-    const total = refs.length;
+    const tableMode = (drill.mode || "rows") === "table";
+    const refs = drill.refs || [];
+    const tableRows = drill.tableRows || [];
+    const total = tableMode ? tableRows.length : refs.length;
+    if (!total) return;
     const map = colMap(engine);
-    const cols = PIVOT_DRILL_COLS.map((c) => ({ label: c.label, c: map[c.x] }));
+    const cols = tableMode
+      ? (drill.tableCols || []).map((c) => ({ label: c.label || "" }))
+      : PIVOT_DRILL_COLS.map((c) => ({ label: c.label, c: map[c.x] }));
     const csvCell = (v) => {
       const s = v == null ? "" : String(v);
       return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
-    const slug = drill.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "rows";
-    const filename = `inprocess-${slug}.csv`;
+    const slug = (drill.title || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "rows";
+    const filename = drill.csvName || (tableMode ? `${slug}.csv` : `inprocess-${slug}.csv`);
     const headerLine = "\uFEFF" + cols.map((c) => csvCell(c.label)).join(",") + "\r\n";
-    const rowLine = (ref) => cols.map((c) => csvCell(c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "")).join(",") + "\r\n";
+    const rowLineAt = (k) => {
+      if (tableMode) {
+        const row = tableRows[k] || [];
+        return cols.map((c, ci) => csvCell(row[ci])).join(",") + "\r\n";
+      }
+      const ref = refs[k];
+      return cols.map((c) => csvCell(c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "")).join(",") + "\r\n";
+    };
 
     // Native Save As picker must be triggered before the first await (user activation).
     let handle = null;
@@ -1721,7 +1968,7 @@
         const BATCH = 1000;
         let buf = "";
         for (let k = 0; k < total; k++) {
-          buf += rowLine(refs[k]);
+          buf += rowLineAt(k);
           if ((k + 1) % BATCH === 0 || k === total - 1) {
             await writer.write(buf);
             buf = "";
@@ -1736,8 +1983,7 @@
       }
       const lines = [cols.map((c) => csvCell(c.label)).join(",")];
       for (let k = 0; k < total; k++) {
-        const ref = refs[k];
-        lines.push(cols.map((c) => csvCell(c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "")).join(","));
+        lines.push(rowLineAt(k).replace(/\r\n$/, ""));
       }
       const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
@@ -1759,7 +2005,8 @@
 
   function drillPage(delta) {
     if (!drill) return;
-    const pages = Math.max(1, Math.ceil(drill.refs.length / drill.pageSize));
+    const total = (drill.mode || "rows") === "table" ? (drill.tableRows || []).length : drill.refs.length;
+    const pages = Math.max(1, Math.ceil(total / drill.pageSize));
     const target = delta === "first" ? 1 : delta === "last" ? pages : drill.page + delta;
     drill.page = Math.max(1, Math.min(pages, target));
     renderPivotDrill();
@@ -1803,30 +2050,43 @@
       rank: true,
       total: d.totalRows,
       color: "linear-gradient(90deg,#4f46e5,#22d3ee)",
+      drill: (it) => ({ k: "eq", x: "F", v: it.label }),
     });
     renderBarList("dashDestinations", d.destinations.top, {
       rank: true,
       total: d.totalRows,
       color: "linear-gradient(90deg,#0d9488,#34d399)",
+      drill: (it) => ({ k: "eq", x: "G", v: it.label }),
     });
-    renderBarList("dashAgeing", d.ageBuckets, { total: d.totalRows });
+    renderBarList("dashAgeing", d.ageBuckets, {
+      total: d.totalRows,
+      drill: (it, i) => ({ k: "age", v: it.label === "Unknown" ? "unknown" : String(i) }),
+    });
     renderBarList("dashBrands", d.brands.top, {
       rank: true,
       total: d.totalRows,
       color: "linear-gradient(90deg,#d97706,#fbbf24)",
+      drill: (it) => ({ k: "eq", x: "O", v: it.label }),
     });
     renderBarList("dashCouriers", d.couriers.top, {
       rank: true,
       total: d.totalRows,
       color: "linear-gradient(90deg,#7c3aed,#e879f9)",
+      drill: (it) => ({ k: "eq", x: "Z", v: it.label }),
     });
 
     const bNote = $("dashBrandsNote");
-    if (bNote) bNote.textContent = `Column O · BRAND · top 10` +
-      (d.brands.blank.n ? ` · not set: ${fmtInt(d.brands.blank.n)} (${fmtPct(d.brands.blank.n, d.totalRows)})` : "");
+    if (bNote) {
+      const bd = { k: "eq", x: "O", v: "", title: "Brand not set", desc: "Rows where Column O BRAND is blank" };
+      bNote.innerHTML = `Column O · BRAND · top 10` +
+        (d.brands.blank.n ? ` · not set: <span class="dnote-click"${ddClickAttrs(bd, "Click to view rows where BRAND is blank")}>${fmtInt(d.brands.blank.n)} (${fmtPct(d.brands.blank.n, d.totalRows)})</span>` : "");
+    }
     const cNote = $("dashCouriersNote");
-    if (cNote) cNote.textContent = `Column Z · Courier · top 10` +
-      (d.couriers.blank.n ? ` · not assigned: ${fmtInt(d.couriers.blank.n)} (${fmtPct(d.couriers.blank.n, d.totalRows)})` : "");
+    if (cNote) {
+      const cd = { k: "eq", x: "Z", v: "", title: "Courier not assigned", desc: "Rows where Column Z Courier is blank" };
+      cNote.innerHTML = `Column Z · Courier · top 10` +
+        (d.couriers.blank.n ? ` · not assigned: <span class="dnote-click"${ddClickAttrs(cd, "Click to view rows where Courier is blank")}>${fmtInt(d.couriers.blank.n)} (${fmtPct(d.couriers.blank.n, d.totalRows)})</span>` : "");
+    }
 
     const oNote = $("dashOriginsNote");
     if (oNote) oNote.textContent = `Column F · Origin · top 10 of ${fmtInt(d.origins.unique)} origins`;
@@ -1892,7 +2152,20 @@
           return;
         }
         const cell = e.target.closest("#dashPivotTable [data-pv-cell]");
-        if (cell) openPivotDrill(cell);
+        if (cell) {
+          openPivotDrill(cell);
+          return;
+        }
+        const ddEl = e.target.closest("[data-dd]");
+        if (ddEl && view.contains(ddEl)) openValueDrill(parseDdPayload(ddEl));
+      });
+      view.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const ddEl = e.target.closest ? e.target.closest("[data-dd]") : null;
+        if (!ddEl || !view.contains(ddEl)) return;
+        if (ddEl.closest("[data-dash-metric]")) return;
+        e.preventDefault();
+        openValueDrill(parseDdPayload(ddEl));
       });
     }
 
@@ -1926,7 +2199,8 @@
   init();
   window.HubDashboard = {
     show, refresh, computeData, buildFilteredRefs, resolvePivotYear,
-    pivotCellRefs, openPivotDrill, closePivotDrill, renderPivotDrill, downloadPivotDrillCsv,
+    pivotCellRefs, openPivotDrill, openValueDrill, openTableDrill, closePivotDrill,
+    renderPivotDrill, downloadPivotDrillCsv,
     getDrill: () => drill,
     getFilters: () => {
       const out = {};
