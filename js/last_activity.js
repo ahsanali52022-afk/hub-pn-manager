@@ -1,8 +1,13 @@
+/* Hub PN Manager — Last Activity pivot (live from the "all" sheet database).
+ * Mirrors the workbook "last activity" pivot: Count of cn, Row Labels = Column
+ * BB main station, Column Labels = Column AI l.a rang (4 Days .. 15 Days Plus
+ * + #N/A), status CL excluded. Recomputed from window.hubpnEngine (base +
+ * local + published overlay) so local edits/adds/deletes update it live. */
 (function () {
   "use strict";
 
-  var data = window.HUB_LAST_ACTIVITY || { rows: [], columnNames: [], columns: [], sourceFile: "", sheet: "", generatedAt: "" };
-  var rawRows = Array.isArray(data.rows) ? data.rows.slice() : [];
+  var model = null;
+  var computedAt = null;
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -12,47 +17,57 @@
       .replace(/"/g, "&quot;");
   }
 
-  function normalizeRows() {
-    var headerIdx = -1;
-    for (var i = 0; i < rawRows.length; i++) {
-      var a = String(rawRows[i][0] == null ? "" : rawRows[i][0]).toLowerCase().trim();
-      if (a === "row labels") { headerIdx = i; break; }
-    }
-    if (headerIdx === -1) {
-      for (var j = 0; j < rawRows.length; j++) {
-        var a2 = String(rawRows[j][0] == null ? "" : rawRows[j][0]).toLowerCase().trim();
-        var b2 = String(rawRows[j][1] == null ? "" : rawRows[j][1]).toLowerCase().trim();
-        if (a2 && b2 && j < 5 && (a2.includes("label") || b2.includes("day"))) { headerIdx = j; break; }
-      }
-    }
-    return { headerIdx: headerIdx };
+  function fmtInt(n) {
+    return Number(n || 0).toLocaleString("en-US");
   }
 
-  function getModel() {
-    var info = normalizeRows();
-    var title = "";
-    var topHeader = ""; // e.g. Count of cn / Column Labels
-    var headers = [];
-    var body = [];
-    if (info.headerIdx === -1) {
-      headers = data.columnNames && data.columnNames.length ? data.columnNames : ["Row Labels", "Value"];
-      body = rawRows.slice();
-    } else {
-      for (var t = 0; t < info.headerIdx; t++) {
-        var row = rawRows[t];
-        var a = row[0] == null ? "" : String(row[0]).trim();
-        var b = row[1] == null ? "" : String(row[1]).trim();
-        if (t === 0 && a) title = a;
-        else if (a || b) topHeader += (topHeader ? " | " : "") + [a, b].filter(Boolean).join(" — ");
-      }
-      headers = rawRows[info.headerIdx].map(function (v, i) { return v == null || v === "" ? ("Column " + (i + 1)) : String(v); });
-      body = rawRows.slice(info.headerIdx + 1);
-    }
-    return { title: title, topHeader: topHeader, headers: headers, body: body };
+  function pad2(n) { return String(n).padStart(2, "0"); }
+  function clockText(d) {
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
   }
 
-  var model = getModel();
-  var filteredBody = model.body.slice();
+  function api() { return window.HubDashboard; }
+
+  function searchTerms() {
+    var input = document.getElementById("lastActivitySearch");
+    var q = input ? String(input.value || "").trim().toLowerCase() : "";
+    return q ? q.split(/\s+/).filter(Boolean) : [];
+  }
+
+  function visibleModel() {
+    if (!model) return null;
+    var terms = searchTerms();
+    if (!terms.length) {
+      return { hubs: model.hubs, totals: model.totals, search: false, terms: [] };
+    }
+    var hubs = model.hubs.filter(function (h) {
+      var hay = String(h.label || "").toLowerCase();
+      for (var i = 0; i < terms.length; i++) {
+        if (hay.indexOf(terms[i]) === -1) return false;
+      }
+      return true;
+    });
+    var cells = model.buckets.map(function (_, i) {
+      var n = 0;
+      for (var k = 0; k < hubs.length; k++) n += hubs[k].cells[i];
+      return n;
+    });
+    var total = 0;
+    for (var k = 0; k < hubs.length; k++) total += hubs[k].total;
+    return { hubs: hubs, totals: { cells: cells, total: total }, search: true, terms: terms };
+  }
+
+  function computeModel() {
+    var engine = window.hubpnEngine;
+    var dash = api();
+    if (!engine || !engine.cols || !engine.cols.length ||
+        !dash || typeof dash.computeLastActivityPivot !== "function") {
+      return null;
+    }
+    model = dash.computeLastActivityPivot(engine);
+    computedAt = new Date();
+    return model;
+  }
 
   function render() {
     var head = document.getElementById("lastActivityHead");
@@ -61,135 +76,121 @@
     var meta = document.getElementById("lastActivityMeta");
     if (!bodyEl) return;
 
+    if (!model) {
+      if (head) head.innerHTML = "";
+      bodyEl.innerHTML = '<tr><td class="muted" style="padding:18px;text-align:center;">Live dataset load ho raha hai…</td></tr>';
+      return;
+    }
+
+    var view = visibleModel();
+    var buckets = model.buckets;
+    var nCols = 1 + buckets.length + 1;
+
     if (meta) {
-      meta.textContent = model.body.length + " row(s) · " + (data.sourceFile || "") + (data.generatedAt ? " · generated " + data.generatedAt : "");
+      meta.textContent =
+        "Live all sheet · " + fmtInt(model.hubs.length) + " stations · " + fmtInt(model.totals.total) +
+        " CNs · status CL excluded · 0–3 days excluded · updated " + clockText(computedAt);
     }
-    if (showing) showing.textContent = "Showing " + filteredBody.length + " of " + model.body.length;
+    if (showing) {
+      showing.textContent = "Showing " + fmtInt(view.hubs.length) + " of " + fmtInt(model.hubs.length) +
+        " stations · " + fmtInt(view.totals.total) + " CNs" +
+        (view.search ? ' · search: "' + view.terms.join(" ") + '"' : "");
+    }
 
-    // Excel-like pivot header: title row + column labels row + field headers
+    /* Excel-like pivot header (same structure/classes as INPROCESS COD DATA). */
     if (head) {
-      var h = "";
-      if (model.title) {
-        h += '<tr><th colspan="' + (model.headers.length + 1) + '" style="text-align:left;background:#f1f5f9;color:#0f172a;font-size:14px;font-weight:700;padding:10px 12px;">' + esc(model.title) + '</th></tr>';
-      }
-      if (model.topHeader) {
-        h += '<tr><th colspan="' + (model.headers.length + 1) + '" style="text-align:left;background:#f8fafc;color:#475569;font-size:12px;font-weight:600;padding:8px 12px;">' + esc(model.topHeader) + '</th></tr>';
-      }
-      h += "<tr>";
-      h += '<th style="width:56px;background:#eef2ff;color:#334155;">#</th>';
-      for (var i = 0; i < model.headers.length; i++) {
-        var align = i === 0 ? "left" : "right";
-        h += '<th style="text-align:' + align + ';background:#eef2ff;color:#334155;font-weight:700;">' + esc(model.headers[i]) + '</th>';
-      }
-      h += "</tr>";
-      head.innerHTML = h;
+      head.innerHTML =
+        '<tr class="pivot-group-row">' +
+          '<th class="pivot-left pivot-count">Count of cn</th>' +
+          '<th class="pivot-group" colspan="' + buckets.length + '">Column Labels</th>' +
+          '<th class="pivot-group pivot-gt-head"></th>' +
+        '</tr>' +
+        '<tr class="pivot-col-row">' +
+          '<th class="pivot-left">Row Labels</th>' +
+          buckets.map(function (b) { return '<th>' + esc(b) + '</th>'; }).join("") +
+          '<th class="pivot-gt-head">Grand Total</th>' +
+        '</tr>';
     }
 
-    if (!filteredBody.length) {
-      bodyEl.innerHTML = '<tr><td colspan="' + (model.headers.length + 1) + '" class="muted" style="padding:18px;text-align:center;">No rows.</td></tr>';
+    if (!view.hubs.length) {
+      bodyEl.innerHTML = '<tr><td class="pivot-empty muted" colspan="' + nCols + '">' +
+        (view.search ? "Search se koi station match nahi hua." : "No matching rows in the live all sheet.") +
+        '</td></tr>';
       return;
     }
 
     var html = "";
-    for (var r = 0; r < filteredBody.length; r++) {
-      var row = filteredBody[r];
-      var label = String(row[0] == null ? "" : row[0]);
-      var isTotal = label.toLowerCase().indexOf("grand total") !== -1;
-      var rowStyle = isTotal ? ' style="font-weight:800;background:#e2e8f0;color:#0f172a;"' : "";
-      html += "<tr" + rowStyle + ">";
-      html += '<td style="color:#64748b;' + (isTotal ? "font-weight:700;" : "") + '">' + (r + 1) + "</td>";
-      for (var c = 0; c < model.headers.length; c++) {
-        var val = row[c];
-        var align = c === 0 ? "left" : "right";
-        var cellStyle = "text-align:" + align + ";" + (c === 0 ? "font-weight:600;" : "font-variant-numeric:tabular-nums;");
-        var display = val;
-        if (c > 0 && val != null && String(val).trim() !== "" && !isNaN(Number(String(val).replace(/,/g, "")))) {
-          var n = Number(String(val).replace(/,/g, ""));
-          if (isFinite(n)) display = n.toLocaleString("en-PK");
-        }
-        html += "<td class=\"la-click\" data-la-r=\"" + r + "\" data-la-c=\"" + c + "\" title=\"Click to view details\" style=\"" + cellStyle + "\">" + esc(display) + "</td>";
-      }
-      html += "</tr>";
+    function cell(n, attrs, extraCls) {
+      var cls = "num" + (extraCls ? " " + extraCls : "");
+      if (!n) return '<td class="' + cls + '"></td>';
+      return '<td class="' + cls + ' pivot-click" data-la-cell="1"' + attrs +
+        ' title="Click to view ' + esc(fmtInt(n)) + ' live rows">' + esc(fmtInt(n)) + '</td>';
     }
+
+    for (var r = 0; r < view.hubs.length; r++) {
+      var h = view.hubs[r];
+      var hubAttr = ' data-la-hub="' + esc(h.label) + '"';
+      html += '<tr>' +
+        '<th scope="row" class="pivot-left pivot-click" data-la-cell="1"' + hubAttr +
+          ' data-la-bucket="" title="Click to view all rows of ' + esc(h.label) + '">' + esc(h.label) + '</th>' +
+        h.cells.map(function (n, i) {
+          return cell(n, hubAttr + ' data-la-bucket="' + i + '"', "");
+        }).join("") +
+        cell(h.total, hubAttr + ' data-la-bucket=""', "pivot-gt") +
+      '</tr>';
+    }
+
+    var t = view.totals;
+    html += '<tr class="pivot-total-row">' +
+      '<th scope="row" class="pivot-left pivot-click" data-la-cell="1" data-la-hub="" data-la-bucket="" ' +
+        'title="Click to view all matching rows">Grand Total</th>' +
+      t.cells.map(function (n, i) {
+        return cell(n, ' data-la-hub="" data-la-bucket="' + i + '"', "");
+      }).join("") +
+      cell(t.total, ' data-la-hub="" data-la-bucket=""', "pivot-gt") +
+    '</tr>';
+
     bodyEl.innerHTML = html;
   }
 
-  function openLastActivityDrill(r, c) {
-    var api = window.HubDashboard;
-    var row = filteredBody[r];
-    if (!api || typeof api.openTableDrill !== "function" || !row) return;
-    var headers = model.headers;
-    var labels = headers.map(function (h) { return String(h == null ? "" : h); });
-    var clickedVal = row[c];
-    var clickedLabel = labels[c] || ("Column " + (c + 1));
-    var rowLabel = String(row[0] == null ? "" : row[0]);
-    var shown = clickedVal;
-    if (c > 0 && clickedVal != null && String(clickedVal).trim() !== "" && !isNaN(Number(String(clickedVal).replace(/,/g, "")))) {
-      var num = Number(String(clickedVal).replace(/,/g, ""));
-      if (isFinite(num)) shown = num.toLocaleString("en-PK");
-    }
-    var cols = labels.map(function (label, idx) {
-      return { label: label, cls: idx === 0 ? "la-col-first" : "num" };
-    });
-    var rows = filteredBody.map(function (src) {
-      var out = [];
-      for (var i = 0; i < labels.length; i++) {
-        var v = src[i];
-        out.push(v == null ? "" : String(v));
-      }
-      return out;
-    });
-    var searchEl = document.getElementById("lastActivitySearch");
-    var q = searchEl ? String(searchEl.value || "").trim() : "";
-    api.openTableDrill({
-      title: "Last Activity — " + rowLabel + " · " + clickedLabel,
-      modalTitle: "Last Activity — " + rowLabel + " · " + clickedLabel,
-      sub: "Sheet last activity · Row: " + rowLabel + " · " + clickedLabel + ": " + shown +
-        (q ? " · search filter: \"" + q + "\"" : "") + " · clicked cell highlighted",
-      cols: cols,
-      rows: rows,
-      highlight: { r: r, c: c },
-      countLabel: "rows",
-      infoNote: q ? "search filter applied · clicked cell highlighted" : "full sheet · clicked cell highlighted",
-      csvName: "last-activity-drill.csv",
-    });
+  function refresh() {
+    computeModel();
+    render();
   }
 
-  function applyFilter() {
-    var input = document.getElementById("lastActivitySearch");
-    var q = (input ? input.value : "").trim().toLowerCase();
-    if (!q) {
-      filteredBody = model.body.slice();
-      render();
-      return;
-    }
-    var terms = q.split(/\s+/).filter(Boolean);
-    filteredBody = model.body.filter(function (row) {
-      var hay = row.map(function (v) { return String(v == null ? "" : v).toLowerCase(); }).join(" ");
-      for (var i = 0; i < terms.length; i++) {
-        if (hay.indexOf(terms[i]) === -1) return false;
-      }
-      return true;
-    });
-    render();
+  function onCellClick(e) {
+    var el = e.target && e.target.closest ? e.target.closest("[data-la-cell]") : null;
+    if (!el) return;
+    var dash = api();
+    if (!dash || typeof dash.openLastActivityDrill !== "function") return;
+    var hub = el.getAttribute("data-la-hub") || "";
+    var bRaw = el.getAttribute("data-la-bucket");
+    var bucketIndex = bRaw === null || bRaw === "" ? -1 : Number(bRaw);
+    if (!isFinite(bucketIndex)) bucketIndex = -1;
+    var view = visibleModel();
+    var hubs = null;
+    if (!hub && view && view.search) hubs = view.hubs.map(function (h) { return h.label; });
+    dash.openLastActivityDrill({ hub: hub, bucketIndex: bucketIndex, hubs: hubs });
   }
 
   function toCsvValue(v) {
     var s = String(v == null ? "" : v);
-    if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
     return s;
   }
 
   function exportCsv() {
-    var lines = [model.headers.map(toCsvValue).join(",")];
-    var src = filteredBody;
-    for (var i = 0; i < src.length; i++) {
-      var row = src[i];
-      var out = [];
-      for (var c = 0; c < model.headers.length; c++) out.push(toCsvValue(row[c]));
-      lines.push(out.join(","));
+    if (!model) return;
+    var view = visibleModel();
+    var headers = ["Row Labels"].concat(model.buckets).concat(["Grand Total"]);
+    var lines = [headers.map(toCsvValue).join(",")];
+    for (var r = 0; r < view.hubs.length; r++) {
+      var h = view.hubs[r];
+      lines.push([h.label].concat(h.cells, [h.total]).map(toCsvValue).join(","));
     }
-    var blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    var t = view.totals;
+    lines.push(["Grand Total"].concat(t.cells, [t.total]).map(toCsvValue).join(","));
+    var blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "last-activity.csv";
@@ -200,22 +201,17 @@
 
   function init() {
     var input = document.getElementById("lastActivitySearch");
-    if (input) input.addEventListener("input", applyFilter);
+    if (input) input.addEventListener("input", render);
+    var refreshBtn = document.getElementById("lastActivityRefreshBtn");
+    if (refreshBtn) refreshBtn.addEventListener("click", refresh);
     var btn = document.getElementById("lastActivityExportBtn");
     if (btn) btn.addEventListener("click", exportCsv);
     var bodyEl = document.getElementById("lastActivityBody");
-    if (bodyEl) {
-      bodyEl.addEventListener("click", function (e) {
-        var td = e.target && e.target.closest ? e.target.closest("td[data-la-r][data-la-c]") : null;
-        if (!td) return;
-        var r = Number(td.getAttribute("data-la-r"));
-        var c = Number(td.getAttribute("data-la-c"));
-        if (!isFinite(r) || !isFinite(c)) return;
-        openLastActivityDrill(r, c);
-      });
-    }
+    if (bodyEl) bodyEl.addEventListener("click", onCellClick);
     render();
   }
+
+  window.HubLastActivity = { show: refresh, refresh: refresh };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

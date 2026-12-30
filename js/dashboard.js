@@ -104,10 +104,23 @@
   const PIVOT_STATUS_SET = new Set(PIVOT_STATUSES);
   const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
 
+  /* Last Activity pivot (live from the "all" sheet): Count of cn, Row Labels =
+   * Column BB main station, Column Labels = Column AI l.a rang (4+ days
+   * buckets + #N/A). Closed shipments (status CL) and 0-3 day buckets are
+   * excluded, matching the workbook "last activity" pivot filters. */
+  const LAST_ACTIVITY_BUCKETS = [
+    "4 Days", "5 Days", "6  Days", "7 Days", "8 Days", "9- 10 Days",
+    "11- 13 Days", "14- 15 Days", "15 Days Plus", "#N/A",
+  ];
+  const LAST_ACTIVITY_BUCKET_IDX = new Map(LAST_ACTIVITY_BUCKETS.map((s, i) => [s, i]));
+  const LAST_ACTIVITY_CLOSED_STATUS = "CL";
+
   /* Columns shown in the pivot drill-down modal (click a pivot value). */
   const PIVOT_DRILL_COLS = [
     { x: "B", label: "cn", cls: "" },
     { x: "P", label: "status", cls: "" },
+    { x: "V", label: "Last Activity", cls: "" },
+    { x: "AI", label: "l.a rang", cls: "" },
     { x: "AQ", label: "clarence", cls: "drill-edit-col", edit: true },
     { x: "AR", label: "Remark a", cls: "drill-edit-col", edit: true },
     { x: "AS", label: "clarence end", cls: "drill-edit-col", edit: true },
@@ -155,6 +168,44 @@
     if (fromY && !toY) return fromY;
     if (!fromY && toY) return toY;
     return PIVOT_DEFAULT_YEAR;
+  }
+
+  /* Live Last Activity pivot from the current database state (base + local
+   * rows, edits / published overlay applied, deleted rows skipped). */
+  function computeLastActivityPivot(engine) {
+    const map = colMap(engine);
+    const cCn = map.B, cStatus = map.P, cHub = map.BB, cAi = map.AI;
+    const nB = LAST_ACTIVITY_BUCKETS.length;
+    const hubMap = new Map();
+    const totals = { cells: new Array(nB).fill(0), total: 0 };
+    const match = (ref) => {
+      if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return;
+      if (pivotRowValue(engine, ref, cCn).trim() === "") return;
+      const bi = LAST_ACTIVITY_BUCKET_IDX.get(pivotRowValue(engine, ref, cAi));
+      if (bi === undefined) return;
+      const hub = pivotRowValue(engine, ref, cHub).trim();
+      if (hub === "" || hub.toUpperCase() === "#N/A") return;
+      let h = hubMap.get(hub);
+      if (!h) {
+        h = { label: hub, cells: new Array(nB).fill(0), total: 0 };
+        hubMap.set(hub, h);
+      }
+      h.cells[bi]++;
+      h.total++;
+      totals.cells[bi]++;
+      totals.total++;
+    };
+    const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      match(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) match(engine.nBase + li);
+    const hubs = Array.from(hubMap.values())
+      .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
+    return { buckets: LAST_ACTIVITY_BUCKETS.slice(), hubs, totals };
   }
 
   function ageBucketIndex(ageRaw) {
@@ -1600,6 +1651,81 @@
     return out;
   }
 
+  /* Refs behind one Last Activity pivot cell using the same rules as
+   * computeLastActivityPivot (status != CL, cn non-blank, valid 4+ day bucket,
+   * valid main station). opts: { hub, bucketIndex, hubs } — bucketIndex < 0
+   * means all buckets; hubs (optional) limits totals to search-filtered hubs. */
+  function lastActivityCellRefs(engine, opts) {
+    opts = opts || {};
+    const map = colMap(engine);
+    const cCn = map.B, cStatus = map.P, cHub = map.BB, cAi = map.AI;
+    const hubWanted = opts.hub ? String(opts.hub) : "";
+    const bi = opts.bucketIndex != null ? Number(opts.bucketIndex) : -1;
+    const bucketLabel = bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length ? LAST_ACTIVITY_BUCKETS[bi] : null;
+    const allowedHubs = Array.isArray(opts.hubs) && opts.hubs.length ? new Set(opts.hubs.map(String)) : null;
+    const out = [];
+    const match = (ref) => {
+      if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return false;
+      if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
+      const ai = pivotRowValue(engine, ref, cAi);
+      if (bucketLabel !== null) {
+        if (ai !== bucketLabel) return false;
+      } else if (!LAST_ACTIVITY_BUCKET_IDX.has(ai)) {
+        return false;
+      }
+      const hub = pivotRowValue(engine, ref, cHub).trim();
+      if (hub === "" || hub.toUpperCase() === "#N/A") return false;
+      if (hubWanted) {
+        if (hub !== hubWanted) return false;
+      } else if (allowedHubs && !allowedHubs.has(hub)) {
+        return false;
+      }
+      return true;
+    };
+    const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      if (match(i)) out.push(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) {
+      const ref = engine.nBase + li;
+      if (match(ref)) out.push(ref);
+    }
+    return out;
+  }
+
+  function openLastActivityDrill(opts) {
+    const engine = window.hubpnEngine;
+    if (!engine || !$("pivotDrillModal")) return;
+    opts = opts || {};
+    const hub = opts.hub ? String(opts.hub) : "";
+    const bi = opts.bucketIndex != null ? Number(opts.bucketIndex) : -1;
+    const bucket = bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length ? LAST_ACTIVITY_BUCKETS[bi] : "";
+    const hubs = Array.isArray(opts.hubs) && opts.hubs.length ? opts.hubs.map(String) : null;
+    const refs = lastActivityCellRefs(engine, { hub, bucketIndex: bi, hubs });
+    const stationLabel = hub || (hubs ? `Filtered stations (${hubs.length})` : "All stations");
+    const label = bucket ? `${stationLabel} · ${bucket}` : stationLabel;
+    const descParts = [];
+    if (hub) descParts.push(`Station: ${hub}`);
+    else if (hubs) descParts.push(`Stations: ${hubs.length} search-matched`);
+    else descParts.push("All stations");
+    if (bucket) descParts.push(`l.a rang: ${bucket}`);
+    else descParts.push("All 4+ days l.a rang buckets");
+    const desc = descParts.join(" · ") + " · status ≠ CL";
+    const slug = String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "drill";
+    openRowsDrill({
+      refs,
+      title: label,
+      desc,
+      modalTitle: "SHIPMENTS NOT LIVE OVER THEN 03 DAYS — " + label,
+      sub: `Count of cn · ${desc} · Column BB main station / AI l.a rang`,
+      infoNote: "sheet order · live all sheet · status ≠ CL · 4+ days buckets",
+      csvName: `last-activity-${slug}.csv`,
+    });
+  }
+
   function pivotCellEdited(engine, ref, c) {
     if (ref >= engine.nBase) return false;
     const ed = engine.edits && engine.edits.get(ref);
@@ -1678,7 +1804,7 @@
     if (infoEl) {
       infoEl.textContent = total
         ? `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} · ` +
-          (mode === "table" ? (drill.infoNote || "row order") : "sheet order · dashboard filters applied")
+          (drill.infoNote || (mode === "table" ? "row order" : "sheet order · dashboard filters applied"))
         : "No matching rows.";
     }
     const pageEl = $("pivotDrillPage");
@@ -1796,6 +1922,8 @@
       pageSize: cfg.pageSize || PIVOT_DRILL_PAGE,
       title: cfg.title || "Rows",
       desc: cfg.desc || "",
+      csvName: cfg.csvName || "",
+      infoNote: cfg.infoNote || "",
     };
     const titleEl = $("pivotDrillTitle");
     if (titleEl) titleEl.textContent = cfg.modalTitle || cfg.title || "Rows";
@@ -2200,6 +2328,7 @@
   window.HubDashboard = {
     show, refresh, computeData, buildFilteredRefs, resolvePivotYear,
     pivotCellRefs, openPivotDrill, openValueDrill, openTableDrill, closePivotDrill,
+    computeLastActivityPivot, lastActivityCellRefs, openLastActivityDrill,
     renderPivotDrill, downloadPivotDrillCsv,
     getDrill: () => drill,
     getFilters: () => {

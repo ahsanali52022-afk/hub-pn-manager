@@ -61,7 +61,7 @@ Notes:
   - **Every value is clickable** — KPI cards, status donut slices + legend, monthly chart bars/labels + peak note, top origins / destinations / brands / couriers, ageing buckets (incl. Unknown), status details rows + Total, fill rates, data overview facts (rows, date ranges, year split links, amount range, deposit / tracking rows), aur brand/courier blank notes — click karne par us value ke matching rows usi drill-down modal me khulte hain (dashboard filters applied, paging, CSV download, aur `clarence` / `Remark a` / `clarence end` inline edit; published rows read-only).
   - **Multi-select full filters**: search all columns + Status, Origin, Destination, Pick Month, Year, TYPE, Brand, Ageing bucket, Pick Date from/to, Amount min/max, aur **All-column filters** (kisi bhi 71 columns par multi-select value picker — search ke sath, `(blank)` bhi shamil; ek column me multiple values OR, alag columns AND) — har filter har KPI, chart aur table par apply hota hai; active filter chips removable hain aur "Clear filters" sab reset karta hai. Badi value lists (jaise CN) safely first 300 shown values dikhati hain, search se narrow karein.
   - Local add / edit / delete aur reset dashboard par bhi reflect hote hain (IndexedDB data se live calculate hota hai).
-- **Last Activity tab** — master workbook ki `last activity` sheet alag view me (source: `data/last_activity.js`). Table ki kisi bhi value (row label ya number) par click karne par us row/column ka drill-down usi drill-down modal me khulta hai; clicked cell highlight hota hai aur search filter apply rehta hai (paging + CSV download ke sath).
+- **Last Activity tab** — **SHIPMENTS NOT LIVE OVER THEN 03 DAYS** pivot ab `all` sheet database se live calculate hota hai (source: `all.bin.gz` + local add / edit / delete + published overlay; koi static pivot data nahi). Excel pivot format: `Count of cn`, Row Labels = Column BB main station (blank / #N/A hidden), Column Labels = Column AI l.a rang (`4 Days, 5 Days, 6  Days, 7 Days, 8 Days, 9- 10 Days, 11- 13 Days, 14- 15 Days, 15 Days Plus, #N/A`), Grand Total — status `CL` (closed) aur 0–3 days buckets exclude. Search box se stations filter hote hain (Grand Total visible stations ke mutabiq update) aur Export CSV current pivot deta hai. **Kisi bhi station / bucket cell / Grand Total par click karne se underlying live CN rows** usi drill-down modal me khulte hain (CN, status, Last Activity, l.a rang, `clarence`, `Remark a`, `clarence end`, Pick Date/Month/Year, main station, C. CITY, Origin, Destination, Consignee, Booking Date, Amount, ageing, Courier) — inline edit (Enter = save, Esc = cancel), paging aur CSV download ke sath; published rows read-only. Local edits / add / delete aur reset par pivot foran update hota hai.
 - **No backend** — static files (GitHub Pages); koi login ya server nahi. Data browser me hi process hota hai.
 
 ## Local Run
@@ -121,13 +121,13 @@ css/style.css                Styling (sticky table, dashboard cards/charts, moda
 js/engine.js                 Data engine: binary load, IndexedDB local store, filter/sort, bulk add/upsert, formula hooks
 js/formulas.js               Live Excel formula engine + lookup sheet loader (Sheet3, arival, ATEMPT, external caches)
 js/app.js                    UI wiring: table, search, filters, modals, import/export, mapping, formula read-only fields
-js/dashboard.js              Full Data Dashboard: aggregation, full filters, KPI cards, SVG charts, tables, INPROCESS COD pivot
+js/dashboard.js              Full Data Dashboard: aggregation, full filters, KPI cards, SVG charts, tables, INPROCESS COD + Last Activity pivots
 js/publish.js                Publish local changes to data/published.json via GitHub Contents API (+ overlay fetch/merge)
-js/last_activity.js          Last Activity tab script
+js/last_activity.js          Last Activity tab: live pivot rendering, search, CSV export, cell drill-down
 vendor/xlsx.full.min.js      SheetJS CE 0.20.3 (Excel read/write, Apache-2.0)
 data/all.bin.gz              Processed "all" sheet dataset (~20.5 MB)
 data/info.json               Column stats (human readable)
-data/last_activity.js        Last Activity data
+data/last_activity.js        Old static Last Activity extraction (reference only; app live pivot use karta hai)
 data/published.json          Shared published overlay (publish button se yahan commit hota hai; initial placeholder)
 data/sheets/                 Lookup sheets (Sheet3.json.gz etc.) + manifest.json
 scripts/build_data.py        Excel -> binary dataset builder

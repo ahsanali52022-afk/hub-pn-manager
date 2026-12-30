@@ -876,6 +876,18 @@
     }
   }
 
+  /* Refresh dashboard / last-activity pivots when their view is currently visible. */
+  function refreshInsightViews() {
+    const dashView = document.getElementById("view-dashboard");
+    if (dashView && dashView.classList.contains("active") && window.HubDashboard) {
+      window.HubDashboard.refresh();
+    }
+    const laView = document.getElementById("view-lastactivity");
+    if (laView && laView.classList.contains("active") && window.HubLastActivity) {
+      window.HubLastActivity.refresh();
+    }
+  }
+
   /* Called by other views (e.g. dashboard drill-down inline edit) after they
    * mutate the engine, so the table, quick filters and dashboard stay in sync. */
   function notifyDataChanged(opts) {
@@ -885,10 +897,7 @@
       datalistsDirty = true;
       applyFilters({ resetPage: !!opts.resetPage });
     }
-    const dashView = document.getElementById("view-dashboard");
-    if (dashView && dashView.classList.contains("active") && window.HubDashboard) {
-      window.HubDashboard.refresh();
-    }
+    refreshInsightViews();
   }
 
   window.HubApp = { openRowModal, notifyDataChanged };
@@ -907,6 +916,7 @@
       refreshQuickSelects();
       datalistsDirty = true;
       applyFilters({ resetPage: true });
+      refreshInsightViews();
       toast("Original data restore ho gaya ✓");
     } catch (err) {
       console.error(err);
@@ -1089,6 +1099,7 @@
     refreshQuickSelects();
     datalistsDirty = true;
     applyFilters({ resetPage: true });
+    refreshInsightViews();
   }
 
   /* ============================================================
@@ -1945,6 +1956,7 @@
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
     if (view === "dashboard" && window.HubDashboard) window.HubDashboard.show();
+    if (view === "lastactivity" && window.HubLastActivity) window.HubLastActivity.show();
   }
 
   function bindEvents() {
