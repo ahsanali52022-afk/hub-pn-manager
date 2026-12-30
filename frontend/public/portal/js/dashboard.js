@@ -1,0 +1,2347 @@
+/* Hub PN Manager — Full Data Dashboard.
+ * Aggregates the whole "all" sheet (including local edits/adds/deletes, skipping
+ * deleted rows) with full dashboard filters, and renders KPI cards + pure
+ * SVG/CSS charts (no external CDN). Reads window.hubpnEngine from js/app.js. */
+(function () {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+
+  const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
+  }
+
+  const nf = new Intl.NumberFormat("en-US");
+  const fmtInt = (n) => nf.format(Math.round(Number(n) || 0));
+
+  function fmtMoneyCompact(v) {
+    v = Number(v) || 0;
+    const sign = v < 0 ? "-" : "";
+    const a = Math.abs(v);
+    if (a >= 1e9) return sign + "Rs " + (a / 1e9).toFixed(2) + "B";
+    if (a >= 1e6) return sign + "Rs " + (a / 1e6).toFixed(2) + "M";
+    if (a >= 1e3) return sign + "Rs " + (a / 1e3).toFixed(1) + "K";
+    return sign + "Rs " + nf.format(Math.round(a));
+  }
+  function fmtMoneyFull(v) {
+    return "Rs " + fmtInt(v);
+  }
+  function fmtAxisMoney(v) {
+    v = Number(v) || 0;
+    if (v >= 1e9) return "Rs " + (v / 1e9).toFixed(1) + "B";
+    if (v >= 1e6) return "Rs " + (v / 1e6).toFixed(0) + "M";
+    if (v >= 1e3) return "Rs " + (v / 1e3).toFixed(0) + "K";
+    return "Rs " + Math.round(v);
+  }
+  function fmtAxisCount(v) {
+    v = Number(v) || 0;
+    if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
+    if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + "K";
+    return String(Math.round(v));
+  }
+  function fmtCompactInt(n) {
+    n = Number(n) || 0;
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+    return fmtInt(n);
+  }
+  function fmtPct(part, total) {
+    if (!total) return "0.0%";
+    const p = (part / total) * 100;
+    if (p > 0 && p < 0.05) return "<0.1%";
+    return p.toFixed(1) + "%";
+  }
+  function fmtShipments(n) {
+    return fmtInt(n) + (Number(n) === 1 ? " shipment" : " shipments");
+  }
+  function niceMax(v) {
+    if (!(v > 0)) return 1;
+    const exp = Math.floor(Math.log10(v));
+    const base = Math.pow(10, exp);
+    const f = v / base;
+    const m = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+    return m * base;
+  }
+  function isIsoDate(s) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(s);
+  }
+
+  const STATUS_PALETTE = [
+    "#4f46e5", "#0ea5e9", "#14b8a6", "#22c55e", "#eab308",
+    "#f97316", "#ef4444", "#ec4899", "#8b5cf6",
+  ];
+  const OTHER_COLOR = "#94a3b8";
+
+  const AGE_DEFS = [
+    { label: "0–7 din", max: 7, color: "linear-gradient(90deg,#16a34a,#4ade80)" },
+    { label: "8–15 din", max: 15, color: "linear-gradient(90deg,#0d9488,#2dd4bf)" },
+    { label: "16–30 din", max: 30, color: "linear-gradient(90deg,#0284c7,#38bdf8)" },
+    { label: "31–60 din", max: 60, color: "linear-gradient(90deg,#d97706,#fbbf24)" },
+    { label: "61–180 din", max: 180, color: "linear-gradient(90deg,#ea580c,#fb923c)" },
+    { label: "181–365 din", max: 365, color: "linear-gradient(90deg,#e11d48,#fb7185)" },
+    { label: "365+ din", max: Infinity, color: "linear-gradient(90deg,#9f1239,#e11d48)" },
+  ];
+
+  const MONTH_IDX = {
+    jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+    jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+  };
+  const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function parseMonth(s) {
+    const m = /^([A-Za-z]{3})-(\d{4})$/.exec(String(s || "").trim());
+    if (!m) return null;
+    const mi = MONTH_IDX[m[1].toLowerCase()];
+    if (mi === undefined) return null;
+    return { y: Number(m[2]), mi, t: new Date(Number(m[2]), mi, 1).getTime() };
+  }
+
+  /* INPROCESS COD DATA pivot (workbook \"hub pn data\" sheet: main station × Pick
+   * Month / status, Count of cn of in-process statuses, Year 2026 default). */
+  const PIVOT_DEFAULT_YEAR = "2026";
+  const PIVOT_STATUSES = ["AC", "AR", "DC", "DP", "FW", "IT", "NR", "PN", "RC", "RO", "SP", "", "#N/A"];
+  const PIVOT_STATUS_LABELS = PIVOT_STATUSES.map((s) => (s === "" ? "(blank)" : s));
+  const PIVOT_STATUS_SET = new Set(PIVOT_STATUSES);
+  const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
+
+  /* Last Activity pivot (live from the "all" sheet): Count of cn, Row Labels =
+   * Column BB main station, Column Labels = Column AI l.a rang (4+ days
+   * buckets + #N/A). Closed shipments (status CL) and 0-3 day buckets are
+   * excluded, matching the workbook "last activity" pivot filters. */
+  const LAST_ACTIVITY_BUCKETS = [
+    "4 Days", "5 Days", "6  Days", "7 Days", "8 Days", "9- 10 Days",
+    "11- 13 Days", "14- 15 Days", "15 Days Plus", "#N/A",
+  ];
+  const LAST_ACTIVITY_BUCKET_IDX = new Map(LAST_ACTIVITY_BUCKETS.map((s, i) => [s, i]));
+  const LAST_ACTIVITY_CLOSED_STATUS = "CL";
+
+  /* Columns shown in the pivot drill-down modal (click a pivot value). */
+  const PIVOT_DRILL_COLS = [
+    { x: "B", label: "cn", cls: "" },
+    { x: "P", label: "status", cls: "" },
+    { x: "V", label: "Last Activity", cls: "" },
+    { x: "AI", label: "l.a rang", cls: "" },
+    { x: "AQ", label: "clarence", cls: "drill-edit-col", edit: true },
+    { x: "AR", label: "Remark a", cls: "drill-edit-col", edit: true },
+    { x: "AS", label: "clarence end", cls: "drill-edit-col", edit: true },
+    { x: "Q", label: "Pick Date", cls: "" },
+    { x: "R", label: "Pick Month", cls: "" },
+    { x: "S", label: "Year", cls: "num" },
+    { x: "BB", label: "main station", cls: "" },
+    { x: "W", label: "C. CITY", cls: "" },
+    { x: "F", label: "Origin", cls: "" },
+    { x: "G", label: "Destination", cls: "" },
+    { x: "H", label: "Consignee", cls: "" },
+    { x: "J", label: "Booking Date", cls: "" },
+    { x: "K", label: "Amount", cls: "num" },
+    { x: "T", label: "ageing", cls: "num" },
+    { x: "Z", label: "Courier", cls: "" },
+  ];
+  const PIVOT_DRILL_PAGE = 100;
+
+  function pickSingleYear(years) {
+    if (!years.length) return "";
+    if (years.length === 1) return years[0];
+    if (years.indexOf(PIVOT_DEFAULT_YEAR) !== -1) return PIVOT_DEFAULT_YEAR;
+    years = years.slice().sort((a, b) => (Number(b) - Number(a)) || String(b).localeCompare(String(a)));
+    return years[0] || PIVOT_DEFAULT_YEAR;
+  }
+
+  function resolvePivotYear(f) {
+    const years = normValues(f && f.year).map((s) => String(s).trim()).filter(Boolean);
+    if (years.length) return pickSingleYear(years);
+    const months = normValues(f && f.month);
+    if (months.length) {
+      const ys = [];
+      for (const m of months) {
+        const pm = parseMonth(m);
+        if (pm) {
+          const y = String(pm.y);
+          if (ys.indexOf(y) === -1) ys.push(y);
+        }
+      }
+      if (ys.length) return pickSingleYear(ys);
+    }
+    const fromY = f && f.from ? String(f.from).slice(0, 4) : "";
+    const toY = f && f.to ? String(f.to).slice(0, 4) : "";
+    if (fromY && toY && fromY === toY) return fromY;
+    if (fromY && !toY) return fromY;
+    if (!fromY && toY) return toY;
+    return PIVOT_DEFAULT_YEAR;
+  }
+
+  /* Live Last Activity pivot from the current database state (base + local
+   * rows, edits / published overlay applied, deleted rows skipped). */
+  function computeLastActivityPivot(engine) {
+    const map = colMap(engine);
+    const cCn = map.B, cStatus = map.P, cHub = map.BB, cAi = map.AI;
+    const nB = LAST_ACTIVITY_BUCKETS.length;
+    const hubMap = new Map();
+    const totals = { cells: new Array(nB).fill(0), total: 0 };
+    const match = (ref) => {
+      if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return;
+      if (pivotRowValue(engine, ref, cCn).trim() === "") return;
+      const bi = LAST_ACTIVITY_BUCKET_IDX.get(pivotRowValue(engine, ref, cAi));
+      if (bi === undefined) return;
+      const hub = pivotRowValue(engine, ref, cHub).trim();
+      if (hub === "" || hub.toUpperCase() === "#N/A") return;
+      let h = hubMap.get(hub);
+      if (!h) {
+        h = { label: hub, cells: new Array(nB).fill(0), total: 0 };
+        hubMap.set(hub, h);
+      }
+      h.cells[bi]++;
+      h.total++;
+      totals.cells[bi]++;
+      totals.total++;
+    };
+    const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      match(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) match(engine.nBase + li);
+    const hubs = Array.from(hubMap.values())
+      .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
+    return { buckets: LAST_ACTIVITY_BUCKETS.slice(), hubs, totals };
+  }
+
+  function ageBucketIndex(ageRaw) {
+    const age = Number(ageRaw);
+    if (ageRaw === "" || !Number.isFinite(age) || age < 0) return -1;
+    for (let k = 0; k < AGE_DEFS.length; k++) {
+      if (age <= AGE_DEFS[k].max) return k;
+    }
+    return AGE_DEFS.length - 1;
+  }
+
+  /* ============================================================
+   * Column lookup + filter state
+   * ============================================================ */
+  const FILTER_DEFAULTS = {
+    search: "",
+    status: [],
+    origin: [],
+    destination: [],
+    month: [],
+    year: [],
+    type: [],
+    brand: [],
+    ageing: [],
+    from: "",
+    to: "",
+    minAmt: "",
+    maxAmt: "",
+  };
+  function freshFilters() {
+    const o = {};
+    for (const k in FILTER_DEFAULTS) {
+      o[k] = Array.isArray(FILTER_DEFAULTS[k]) ? [] : FILTER_DEFAULTS[k];
+    }
+    o.cols = {};
+    return o;
+  }
+  let filters = freshFilters();
+
+  function normValues(v) {
+    if (Array.isArray(v)) {
+      const out = [];
+      for (let i = 0; i < v.length; i++) {
+        const s = v[i] == null ? "" : String(v[i]);
+        if (out.indexOf(s) === -1) out.push(s);
+      }
+      return out;
+    }
+    if (v == null) return [];
+    const s = String(v);
+    if (s === "") return [];
+    return [s];
+  }
+
+  function colMap(engine) {
+    const idxByX = {};
+    engine.cols.forEach((c, i) => { idxByX[c.x] = i; });
+    return idxByX;
+  }
+
+  /* ============================================================
+   * Clickable dashboard values → drill-down payloads
+   * Every clickable element carries data-dd = JSON payload describing
+   * which rows to show when clicked. Rows always respect dashboard filters.
+   * ============================================================ */
+  function ddAttr(payload) {
+    return ` data-dd="${esc(JSON.stringify(payload))}"`;
+  }
+  function ddClickAttrs(payload, tip) {
+    return ddAttr(payload) + ` role="button" tabindex="0" title="${esc(tip || "Click to view matching rows")}"`;
+  }
+  function colHeader(engine, x) {
+    const c = colMap(engine)[x];
+    if (c === undefined || c < 0) return "";
+    return (engine.cols[c] && engine.cols[c].header) || "";
+  }
+  function colFullLabel(engine, x) {
+    const h = colHeader(engine, x);
+    return x + (h ? " · " + h : "");
+  }
+  function allDrillRefs(engine, refs) {
+    if (refs) return refs;
+    const out = [];
+    const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      out.push(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) out.push(engine.nBase + li);
+    return out;
+  }
+  function drillSpecForPayload(engine, payload) {
+    if (!payload || !lastData) return null;
+    const k = payload.k;
+    const map = colMap(engine);
+    const base = allDrillRefs(engine, lastRefs);
+    const filterNote = hasActiveDashFilters() ? "Dashboard filters applied" : "Full data (no filters)";
+    if (k === "all") {
+      return {
+        title: payload.title || (hasActiveDashFilters() ? "Filtered rows" : "All rows"),
+        desc: (payload.desc || "All matching rows") + " · " + filterNote,
+        refs: base,
+      };
+    }
+    const cOf = (x) => { const c = map[x]; return c === undefined ? -1 : c; };
+    const pv = (ref, c) => (c >= 0 ? pivotRowValue(engine, ref, c) : "");
+    let match = null;
+    let title = "";
+    let desc = "";
+    if (k === "nonblank") {
+      const x = String(payload.x || "");
+      const c = cOf(x);
+      if (c < 0) return null;
+      match = (ref) => pv(ref, c) !== "";
+      title = payload.title || `Non-empty: ${colFullLabel(engine, x)}`;
+      desc = payload.desc || `Rows where Column ${x} (${colHeader(engine, x) || x}) is not empty`;
+    } else if (k === "eq") {
+      const x = String(payload.x || "");
+      const c = cOf(x);
+      if (c < 0) return null;
+      const v = payload.v == null ? "" : String(payload.v);
+      const vLabel = v === "" ? "(blank)" : v;
+      match = (ref) => pv(ref, c) === v;
+      title = payload.title || `${colFullLabel(engine, x)}: ${vLabel}`;
+      desc = payload.desc || `Column ${x} = ${vLabel}`;
+    } else if (k === "in") {
+      const x = String(payload.x || "");
+      const c = cOf(x);
+      if (c < 0) return null;
+      const vals = Array.isArray(payload.vals) ? payload.vals.map((v) => String(v == null ? "" : v)) : [];
+      const set = new Set(vals);
+      match = (ref) => set.has(pv(ref, c));
+      const labels = vals.map((v) => (v === "" ? "(blank)" : v));
+      title = payload.title || `${colFullLabel(engine, x)}: ${labels.length} values`;
+      desc = payload.desc || `Column ${x} = ${labels.join(", ")}`;
+    } else if (k === "statusOther") {
+      const rest = (lastData.statuses || []).slice(9);
+      if (!rest.length) return null;
+      const set = new Set(rest.map((s) => s.key));
+      const c = cOf("P");
+      if (c < 0) return null;
+      const labels = rest.map((s) => s.label);
+      match = (ref) => set.has(pv(ref, c));
+      title = payload.title || `Other statuses (${rest.length})`;
+      desc = payload.desc || `Column P status = ${labels.join(", ")}`;
+    } else if (k === "age") {
+      const c = cOf("T");
+      if (c < 0) return null;
+      const wanted = String(payload.v == null ? "" : payload.v);
+      match = (ref) => {
+        const bi = ageBucketIndex(pv(ref, c));
+        return (bi === -1 ? "unknown" : String(bi)) === wanted;
+      };
+      title = payload.title || `Ageing: ${ageingLabel(wanted)}`;
+      desc = payload.desc || "Column T ageing bucket";
+    } else if (k === "month") {
+      const c = cOf("R");
+      if (c < 0) return null;
+      const v = String(payload.v == null ? "" : payload.v);
+      const m = (lastData.months || []).find((x) => x.key === v);
+      match = (ref) => pv(ref, c) === v;
+      title = payload.title || `Pick Month: ${m ? m.labelFull : v}`;
+      desc = payload.desc || `Column R Pick Month = ${v}`;
+    } else if (k === "pickYear") {
+      const c = cOf("R");
+      if (c < 0) return null;
+      const v = String(payload.v == null ? "" : payload.v);
+      match = (ref) => {
+        const pm = parseMonth(pv(ref, c));
+        return !!pm && String(pm.y) === v;
+      };
+      title = payload.title || `Year ${v}`;
+      desc = payload.desc || `Column R Pick Month year = ${v}`;
+    } else if (k === "iso") {
+      const x = String(payload.x || "");
+      const c = cOf(x);
+      if (c < 0) return null;
+      match = (ref) => isIsoDate(pv(ref, c));
+      title = payload.title || `Valid dates: ${colFullLabel(engine, x)}`;
+      desc = payload.desc || `Rows where Column ${x} (${colHeader(engine, x) || x}) has a valid date`;
+    } else {
+      return null;
+    }
+    const refs = [];
+    for (let i = 0; i < base.length; i++) {
+      const ref = base[i];
+      if (match(ref)) refs.push(ref);
+    }
+    return { title, desc: desc + " · " + filterNote, refs };
+  }
+
+  function hasActiveDashFilters() {
+    for (const k in FILTER_DEFAULTS) {
+      if (Array.isArray(FILTER_DEFAULTS[k])) {
+        if (normValues(filters[k]).length > 0) return true;
+      } else if (String(filters[k] || "").trim() !== "") return true;
+    }
+    const cols = filters.cols || {};
+    for (const x in cols) {
+      if (normValues(cols[x]).length > 0) return true;
+    }
+    return false;
+  }
+
+  function activeFilterCount() {
+    let n = 0;
+    for (const k in FILTER_DEFAULTS) {
+      if (Array.isArray(FILTER_DEFAULTS[k])) {
+        if (normValues(filters[k]).length > 0) n++;
+      } else if (String(filters[k] || "").trim() !== "") n++;
+    }
+    const cols = filters.cols || {};
+    for (const x in cols) {
+      if (normValues(cols[x]).length > 0) n++;
+    }
+    return n;
+  }
+
+  /* Build the ref list matching the dashboard filters (multi-select quick +
+   * all-column filters go through the engine's fast mask path; ageing/date/
+   * amount ranges applied here). Semantics: OR within one column, AND across
+   * columns / filters. */
+  function buildFilteredRefs(engine, f, map) {
+    const quick = [];
+    const addAny = (x, values) => {
+      const c = map[x];
+      if (c === undefined || c < 0) return;
+      const arr = normValues(values);
+      if (!arr.length) return;
+      quick.push({ c, values: arr });
+    };
+    addAny("P", f.status);
+    addAny("F", f.origin);
+    addAny("G", f.destination);
+    addAny("R", f.month);
+    addAny("S", f.year);
+    addAny("X", f.type);
+    addAny("O", f.brand);
+    const gcols = f.cols || {};
+    for (const x of Object.keys(gcols)) {
+      const vals = normValues(gcols[x]);
+      if (!vals.length) continue;
+      const c = map[x];
+      if (c === undefined || c < 0) continue;
+      quick.push({ c, values: vals });
+    }
+
+    let refs = engine.filterSorted({ search: f.search || "", quick });
+
+    const ageVals = normValues(f.ageing);
+    const wantAge = ageVals.length > 0;
+    const ageSet = new Set(ageVals);
+    const from = typeof f.from === "string" ? f.from : "";
+    const to = typeof f.to === "string" ? f.to : "";
+    const minRaw = String(f.minAmt == null ? "" : f.minAmt).trim();
+    const maxRaw = String(f.maxAmt == null ? "" : f.maxAmt).trim();
+    const minA = minRaw === "" ? null : Number(minRaw);
+    const maxA = maxRaw === "" ? null : Number(maxRaw);
+    const hasMin = minA !== null && Number.isFinite(minA);
+    const hasMax = maxA !== null && Number.isFinite(maxA);
+    if (!wantAge && !from && !to && !hasMin && !hasMax) return refs;
+
+    const cAge = map.T;
+    const cPick = map.Q;
+    const cAmt = map.K;
+    const out = [];
+    for (let i = 0; i < refs.length; i++) {
+      const ref = refs[i];
+      if (wantAge) {
+        const raw = cAge !== undefined ? engine.getValue(ref, cAge) : "";
+        const bi = ageBucketIndex(raw);
+        const key = bi === -1 ? "unknown" : String(bi);
+        if (!ageSet.has(key)) continue;
+      }
+      if (from || to) {
+        const pd = cPick !== undefined ? String(engine.getValue(ref, cPick) || "") : "";
+        if (!isIsoDate(pd)) continue;
+        if (from && pd < from) continue;
+        if (to && pd > to) continue;
+      }
+      if (hasMin || hasMax) {
+        const raw = cAmt !== undefined ? String(engine.getValue(ref, cAmt) || "").trim() : "";
+        const n = raw === "" ? NaN : Number(raw);
+        if (!Number.isFinite(n)) continue;
+        if (hasMin && n < minA) continue;
+        if (hasMax && n > maxA) continue;
+      }
+      out.push(ref);
+    }
+    return out;
+  }
+
+  /* ============================================================
+   * Aggregation over the dataset (base + locals, edits applied)
+   * ============================================================ */
+  function computeData(engine, refs, pivotYear) {
+    const map = colMap(engine);
+    const desc = (x) => {
+      const c = map[x];
+      if (c === undefined || c < 0) return null;
+      const col = engine.cols[c];
+      return { c, x, header: col.header, dict: col.dict, ids: col.ids, fill: 0 };
+    };
+    const D = {
+      cn: desc("B"),
+      origin: desc("F"),
+      dest: desc("G"),
+      booking: desc("J"),
+      amount: desc("K"),
+      deposit: desc("L"),
+      brand: desc("O"),
+      status: desc("P"),
+      pick: desc("Q"),
+      pickMonth: desc("R"),
+      year: desc("S"),
+      ageing: desc("T"),
+      lastActivity: desc("V"),
+      courier: desc("Z"),
+      trackingCn: desc("BO"),
+      delivery: desc("BS"),
+      hub: desc("BB"),
+    };
+    const pYear = String(pivotYear || PIVOT_DEFAULT_YEAR).trim() || PIVOT_DEFAULT_YEAR;
+    const pivotMonths = MONTH_NAMES.map((m) => m + "-" + pYear);
+    const pivotMonthIdx = new Map(pivotMonths.map((m, i) => [m, i]));
+    const pivotHubMap = new Map();
+    const pivotTotals = {
+      months: new Array(pivotMonths.length).fill(0),
+      statuses: new Array(PIVOT_STATUSES.length).fill(0),
+      total: 0,
+    };
+
+    const nBase = engine.nBase;
+    const edits = engine.edits;
+    const hasEdits = edits && edits.size > 0;
+    const deleted = engine.deleted;
+    const pubDeleted = engine.pubDeleted || new Set();
+    const local = engine.local || [];
+
+    function rvBase(d, i, ed) {
+      if (!d) return "";
+      if (ed !== undefined && Object.prototype.hasOwnProperty.call(ed, d.c)) {
+        const v = ed[d.c];
+        return v == null ? "" : String(v);
+      }
+      return d.dict[d.ids[i]];
+    }
+    function rvLocal(d, li) {
+      if (!d) return "";
+      const lv = local[li] && local[li].values;
+      if (!lv) return "";
+      const v = lv[d.c];
+      return v == null ? "" : String(v);
+    }
+
+    function bump(mapObj, key, amt) {
+      let o = mapObj.get(key);
+      if (!o) { o = { n: 0, amt: 0 }; mapObj.set(key, o); }
+      o.n++;
+      o.amt += amt;
+    }
+
+    const uniqueCns = new Set();
+    const statusMap = new Map();
+    const originMap = new Map();
+    const destMap = new Map();
+    const monthMap = new Map();
+    const brandMap = new Map();
+    const courierMap = new Map();
+
+    const ageCounts = new Array(AGE_DEFS.length).fill(0);
+    let ageUnknown = 0;
+
+    let totalRows = 0;
+    let amountSum = 0;
+    let amountCount = 0;
+    let amountMax = 0;
+    let minAmount = Infinity;
+    let depositSum = 0;
+    let pickMin = "", pickMax = "";
+    let bookingMin = "", bookingMax = "";
+    let lastMin = "", lastMax = "";
+
+    function processRow(isLocal, i, ed) {
+      const rv = isLocal ? (d) => rvLocal(d, i) : (d) => rvBase(d, i, ed);
+      totalRows++;
+
+      const cn = rv(D.cn);
+      if (D.cn && cn !== "") D.cn.fill++;
+      if (cn) uniqueCns.add(cn);
+
+      const amtRaw = rv(D.amount);
+      let amt = 0;
+      if (amtRaw !== "") {
+        const an = Number(amtRaw);
+        if (Number.isFinite(an)) {
+          amt = an;
+          if (an > amountMax) amountMax = an;
+          if (an < minAmount) minAmount = an;
+        }
+        if (D.amount) D.amount.fill++;
+        amountSum += amt;
+        amountCount++;
+      }
+
+      const depRaw = rv(D.deposit);
+      if (depRaw !== "") {
+        if (D.deposit) D.deposit.fill++;
+        const dn = Number(depRaw);
+        if (Number.isFinite(dn)) depositSum += dn;
+      }
+
+      const status = rv(D.status);
+      if (D.status && status !== "") D.status.fill++;
+      bump(statusMap, status, amt);
+
+      const origin = rv(D.origin);
+      if (D.origin && origin !== "") D.origin.fill++;
+      bump(originMap, origin, amt);
+
+      const dest = rv(D.dest);
+      if (D.dest && dest !== "") D.dest.fill++;
+      bump(destMap, dest, amt);
+
+      const month = rv(D.pickMonth);
+      if (month !== "") bump(monthMap, month, amt);
+
+      /* INPROCESS COD DATA pivot row: Count of cn for in-process statuses in
+       * the pivot year, grouped by main station. Blank / #N/A stations are
+       * hidden like the workbook pivot. */
+      if (cn.trim() !== "" && PIVOT_STATUS_SET.has(status)) {
+        const yRaw = rv(D.year);
+        if (String(yRaw == null ? "" : yRaw).trim() === pYear) {
+          const hub = rv(D.hub).trim();
+          if (hub !== "" && hub.toUpperCase() !== "#N/A") {
+            let hp = pivotHubMap.get(hub);
+            if (!hp) {
+              hp = {
+                label: hub,
+                total: 0,
+                months: new Array(pivotMonths.length).fill(0),
+                statuses: new Array(PIVOT_STATUSES.length).fill(0),
+              };
+              pivotHubMap.set(hub, hp);
+            }
+            hp.total++;
+            pivotTotals.total++;
+            const si = PIVOT_STATUS_IDX.get(status);
+            if (si !== undefined) {
+              hp.statuses[si]++;
+              pivotTotals.statuses[si]++;
+            }
+            const mi = pivotMonthIdx.get(month);
+            if (mi !== undefined) {
+              hp.months[mi]++;
+              pivotTotals.months[mi]++;
+            }
+          }
+        }
+      }
+
+      const brand = rv(D.brand);
+      if (D.brand && brand !== "") D.brand.fill++;
+      bump(brandMap, brand, amt);
+
+      const courier = rv(D.courier);
+      if (D.courier && courier !== "") D.courier.fill++;
+      bump(courierMap, courier, amt);
+
+      const tcn = rv(D.trackingCn);
+      if (D.trackingCn && tcn !== "") D.trackingCn.fill++;
+
+      const del = rv(D.delivery);
+      if (D.delivery && del !== "") D.delivery.fill++;
+
+      const ageRaw = rv(D.ageing);
+      const bi = ageBucketIndex(ageRaw);
+      if (bi === -1) ageUnknown++;
+      else ageCounts[bi]++;
+
+      const bdate = rv(D.booking);
+      if (bdate !== "") {
+        if (D.booking) D.booking.fill++;
+        if (isIsoDate(bdate)) {
+          if (!bookingMin || bdate < bookingMin) bookingMin = bdate;
+          if (!bookingMax || bdate > bookingMax) bookingMax = bdate;
+        }
+      }
+
+      const pdate = rv(D.pick);
+      if (pdate !== "") {
+        if (D.pick) D.pick.fill++;
+        if (isIsoDate(pdate)) {
+          if (!pickMin || pdate < pickMin) pickMin = pdate;
+          if (!pickMax || pdate > pickMax) pickMax = pdate;
+        }
+      }
+
+      const ldate = rv(D.lastActivity);
+      if (ldate !== "") {
+        if (D.lastActivity) D.lastActivity.fill++;
+        if (isIsoDate(ldate)) {
+          if (!lastMin || ldate < lastMin) lastMin = ldate;
+          if (!lastMax || ldate > lastMax) lastMax = ldate;
+        }
+      }
+    }
+
+    if (refs) {
+      for (let k = 0; k < refs.length; k++) {
+        const ref = refs[k];
+        if (ref < nBase) {
+          processRow(false, ref, hasEdits ? edits.get(ref) : undefined);
+        } else {
+          processRow(true, ref - nBase, undefined);
+        }
+      }
+    } else {
+      const deletedSet = deleted || new Set();
+      for (let i = 0; i < nBase; i++) {
+        if (deletedSet.has(i) || pubDeleted.has(i)) continue;
+        processRow(false, i, hasEdits ? edits.get(i) : undefined);
+      }
+      for (let li = 0; li < local.length; li++) processRow(true, li, undefined);
+    }
+
+    const inprocessPivot = {
+      year: pYear,
+      months: pivotMonths,
+      statuses: PIVOT_STATUSES.slice(),
+      statusLabels: PIVOT_STATUS_LABELS.slice(),
+      hubs: Array.from(pivotHubMap.values()).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label)),
+      totals: pivotTotals,
+    };
+
+    /* statuses (all, sorted desc by shipments) */
+    const statuses = Array.from(statusMap.entries())
+      .map(([key, o]) => ({ key, label: key === "" ? "(blank)" : key, n: o.n, amt: o.amt }))
+      .sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+
+    /* months (valid mmm-yyyy, chronological) */
+    const months = [];
+    for (const [key, o] of monthMap.entries()) {
+      const p = parseMonth(key);
+      if (!p) continue;
+      const name = MONTH_NAMES[p.mi];
+      months.push({
+        key,
+        t: p.t,
+        year: String(p.y),
+        labelFull: name + " " + p.y,
+        short: name + " " + String(p.y).slice(2),
+        n: o.n,
+        amt: o.amt,
+      });
+    }
+    months.sort((a, b) => a.t - b.t);
+
+    const yearMap = new Map();
+    for (const m of months) yearMap.set(m.year, (yearMap.get(m.year) || 0) + m.n);
+    const years = Array.from(yearMap.entries()).sort((a, b) => Number(b[0]) - Number(a[0]));
+
+    function listFromMap(mapObj, topN) {
+      const items = [];
+      let blank = { n: 0, amt: 0 };
+      let unique = 0;
+      for (const [key, o] of mapObj.entries()) {
+        if (key === "") { blank = o; continue; }
+        unique++;
+        items.push({ label: key, n: o.n, amt: o.amt });
+      }
+      items.sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+      return { top: items.slice(0, topN), blank, unique, all: items };
+    }
+
+    const origins = listFromMap(originMap, 10);
+    const destinations = listFromMap(destMap, 10);
+    const brands = listFromMap(brandMap, 10);
+    const couriers = listFromMap(courierMap, 10);
+
+    const ageBuckets = AGE_DEFS.map((d, i) => ({ label: d.label, n: ageCounts[i], color: d.color }));
+    if (ageUnknown > 0) ageBuckets.push({ label: "Unknown", n: ageUnknown, color: "linear-gradient(90deg,#94a3b8,#cbd5e1)" });
+
+    const fillDefs = [
+      ["CN", D.cn],
+      ["Booking Date", D.booking],
+      ["Pick Date", D.pick],
+      ["Last Activity", D.lastActivity],
+      ["Amount", D.amount],
+      ["Destination", D.dest],
+      ["Status", D.status],
+      ["Courier", D.courier],
+      ["Brand", D.brand],
+      ["Deposit Received", D.deposit],
+      ["Tracking CN", D.trackingCn],
+      ["DeliveryDate", D.delivery],
+    ];
+    const fillRates = fillDefs.filter(([, d]) => d).map(([label, d]) => ({
+      label: label + " (" + d.x + ")",
+      x: d.x,
+      header: d.header,
+      filled: d.fill,
+      total: totalRows,
+      pct: totalRows ? (d.fill / totalRows) * 100 : 0,
+    }));
+
+    let universeRows = nBase - (engine.deletedBaseCount ? engine.deletedBaseCount() : (deleted ? deleted.size : 0)) + local.length;
+    if (refs) universeRows = Math.max(universeRows, 0);
+
+    return {
+      totalRows,
+      universeRows,
+      uniqueCns: uniqueCns.size,
+      amountSum,
+      amountCount,
+      amountMax,
+      minAmount: minAmount === Infinity ? 0 : minAmount,
+      avgAmount: totalRows ? amountSum / totalRows : 0,
+      depositSum,
+      depositCount: D.deposit ? D.deposit.fill : 0,
+      trackingRows: D.trackingCn ? D.trackingCn.fill : 0,
+      deliveryRows: D.delivery ? D.delivery.fill : 0,
+      statuses,
+      months,
+      years,
+      origins,
+      destinations,
+      brands,
+      couriers,
+      ageBuckets,
+      fillRates,
+      inprocessPivot,
+      pickMin, pickMax, bookingMin, bookingMax, lastMin, lastMax,
+    };
+  }
+
+  /* ============================================================
+   * Dashboard filter bar — multi-select widgets
+   * ============================================================ */
+  const QUICK_FILTER_DEFS = [
+    { key: "status", x: "P", allLabel: "All Status", title: "Filter by status" },
+    { key: "origin", x: "F", allLabel: "All Origins", title: "Filter by origin" },
+    { key: "destination", x: "G", allLabel: "All Destinations", title: "Filter by destination" },
+    {
+      key: "month", x: "R", allLabel: "All Pick Months", title: "Filter by Pick Month",
+      sort: (a, b) => {
+        const pa = parseMonth(a), pb = parseMonth(b);
+        if (pa && pb) return pb.t - pa.t;
+        if (pa) return -1;
+        if (pb) return 1;
+        return a.localeCompare(b);
+      },
+    },
+    {
+      key: "year", x: "S", allLabel: "All Years", title: "Filter by Year",
+      sort: (a, b) => (Number(b) - Number(a)) || String(b).localeCompare(String(a)),
+    },
+    { key: "type", x: "X", allLabel: "All TYPE", title: "Filter by TYPE" },
+    { key: "brand", x: "O", allLabel: "All Brands", title: "Filter by BRAND" },
+    { key: "ageing", allLabel: "All Ageing", title: "Filter by ageing bucket" },
+  ];
+
+  function selectValues(engine, c, raw) {
+    if (!engine || c === undefined || c < 0) return [];
+    try { return engine.uniqueFilterValues(c, raw ? "raw" : undefined) || []; } catch (e) { return []; }
+  }
+
+  function valueLabel(v) {
+    return v === "" ? "(blank)" : String(v);
+  }
+
+  function ageingLabel(v) {
+    if (v === "unknown") return "Unknown";
+    const d = AGE_DEFS[Number(v)];
+    return d ? d.label : String(v);
+  }
+
+  function columnHasBlank(engine, c) {
+    const col = engine && engine.cols && engine.cols[c];
+    if (!col) return false;
+    if (col.ids && typeof col.ids.includes === "function" && col.ids.includes(0)) return true;
+    const local = engine.local || [];
+    for (let i = 0; i < local.length; i++) {
+      const v = local[i].values[c];
+      if (v == null || String(v) === "") return true;
+    }
+    if (engine.edits && engine.edits.size) {
+      const pubDeleted = engine.pubDeleted;
+      for (const [ri, ed] of engine.edits) {
+        if (engine.deleted && engine.deleted.has(ri)) continue;
+        if (pubDeleted && pubDeleted.has(ri)) continue;
+        if (!Object.prototype.hasOwnProperty.call(ed, c)) continue;
+        if (ed[c] == null || String(ed[c]) === "") return true;
+      }
+    }
+    return false;
+  }
+
+  function columnOptions(engine, c, opts) {
+    const out = [];
+    let vals = selectValues(engine, c, true);
+    const alpha = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+    if (opts && opts.sort) vals = vals.slice().sort(opts.sort);
+    else if (vals.length <= 4000) vals = vals.slice().sort(alpha);
+    if (columnHasBlank(engine, c)) out.push({ value: "", label: "(blank)" });
+    for (let i = 0; i < vals.length; i++) {
+      out.push({ value: vals[i], label: valueLabel(vals[i]) });
+    }
+    return out;
+  }
+
+  function ageingOptions() {
+    const out = AGE_DEFS.map((d, i) => ({ value: String(i), label: d.label }));
+    out.push({ value: "unknown", label: "Unknown" });
+    return out;
+  }
+
+  function columnFilterName(engine, x) {
+    if (!engine) return x;
+    const map = colMap(engine);
+    const c = map[x];
+    if (c === undefined || c < 0) return x;
+    const h = engine.cols[c].header || "";
+    return h ? x + " · " + h : x;
+  }
+
+  let showTimer = null;
+  function scheduleShow(delay) {
+    clearTimeout(showTimer);
+    showTimer = setTimeout(() => show(), delay == null ? 140 : delay);
+  }
+
+  /* ---- multi-select dropdown widget (shared js/multiselect.js) ---- */
+  function closeOpenWidget() {
+    if (window.HubMultiSelect) window.HubMultiSelect.closeOpen();
+  }
+
+  function createMultiSelect(host, cfg) {
+    if (!window.HubMultiSelect) return null;
+    return window.HubMultiSelect.create(host, cfg);
+  }
+
+  const quickWidgets = {};
+  const colWidgets = new Map();
+
+  function buildQuickWidget(def) {
+    const host = $(filterElId(def.key));
+    if (!host) return null;
+    const cfg = {
+      id: "quick:" + def.key,
+      allLabel: def.allLabel,
+      shortLabel: def.allLabel.replace(/^All\s+/i, ""),
+      title: def.title + " (multi-select)",
+      getSelected: () => normValues(filters[def.key]),
+      setSelected: (arr) => {
+        filters[def.key] = arr;
+        scheduleShow(140);
+      },
+      getOptions: () => {
+        const engine = window.hubpnEngine;
+        if (!engine) return [];
+        if (def.key === "ageing") return ageingOptions();
+        const m = colMap(engine);
+        const c = m[def.x];
+        if (c === undefined || c < 0) return [];
+        return columnOptions(engine, c, { sort: def.sort });
+      },
+    };
+    if (def.key === "ageing") cfg.labelOf = ageingLabel;
+    return createMultiSelect(host, cfg);
+  }
+
+  function ensureColumnWidget(x) {
+    if (colWidgets.has(x)) return colWidgets.get(x);
+    const engine = window.hubpnEngine;
+    if (!engine) return null;
+    const map = colMap(engine);
+    const c = map[x];
+    if (c === undefined || c < 0) return null;
+    const name = columnFilterName(engine, x);
+    const item = document.createElement("div");
+    item.className = "dash-col-item";
+    item.dataset.col = x;
+    const host = document.createElement("div");
+    host.className = "ms";
+    host.dataset.col = x;
+    const xBtn = document.createElement("button");
+    xBtn.type = "button";
+    xBtn.className = "ms-remove";
+    xBtn.dataset.colRemove = x;
+    xBtn.title = "Remove " + name + " filter";
+    xBtn.setAttribute("aria-label", "Remove " + name + " filter");
+    xBtn.textContent = "✕";
+    item.appendChild(host);
+    item.appendChild(xBtn);
+    const cfg = {
+      id: "col:" + x,
+      allLabel: name,
+      shortLabel: name,
+      title: "Filter by " + name + " (multi-select)",
+      getSelected: () => normValues((filters.cols || {})[x]),
+      setSelected: (arr) => {
+        if (!filters.cols) filters.cols = {};
+        filters.cols[x] = arr;
+        scheduleShow(140);
+      },
+      getOptions: () => {
+        const eng = window.hubpnEngine;
+        if (!eng) return [];
+        const m = colMap(eng);
+        const cc = m[x];
+        if (cc === undefined || cc < 0) return [];
+        return columnOptions(eng, cc);
+      },
+    };
+    const w = createMultiSelect(host, cfg);
+    if (!w) return null;
+    w.item = item;
+    colWidgets.set(x, w);
+    return w;
+  }
+
+  function renderColumnFilters() {
+    const host = $("dashColFilters");
+    if (!host) return;
+    const engine = window.hubpnEngine;
+    if (!engine) return;
+    const keys = Object.keys(filters.cols || {});
+    for (const [x, w] of Array.from(colWidgets.entries())) {
+      if (keys.indexOf(x) === -1) {
+        if (w.isOpen) closeOpenWidget();
+        w.item.remove();
+        colWidgets.delete(x);
+      }
+    }
+    for (let i = 0; i < keys.length; i++) {
+      const x = keys[i];
+      const w = colWidgets.get(x) || ensureColumnWidget(x);
+      if (!w) continue;
+      if (w.item.parentNode !== host) host.appendChild(w.item);
+      w.sync();
+    }
+    host.hidden = keys.length === 0;
+  }
+
+  function fillColumnPicker(engine) {
+    const sel = $("dashColSelect");
+    if (!sel) return;
+    const opts = [`<option value="">Choose any column…</option>`];
+    for (let c = 0; c < engine.cols.length; c++) {
+      const col = engine.cols[c];
+      opts.push(`<option value="${esc(col.x)}">${esc(col.x + " · " + (col.header || ""))}</option>`);
+    }
+    sel.innerHTML = opts.join("");
+    sel.value = "";
+  }
+
+  function addColumnFilterFromPicker() {
+    const sel = $("dashColSelect");
+    const engine = window.hubpnEngine;
+    if (!sel || !engine) return;
+    const x = sel.value;
+    if (!x) return;
+    const map = colMap(engine);
+    if (map[x] === undefined || map[x] < 0) return;
+    if (!filters.cols) filters.cols = {};
+    if (!Object.prototype.hasOwnProperty.call(filters.cols, x)) filters.cols[x] = [];
+    renderColumnFilters();
+    const w = colWidgets.get(x);
+    if (w) {
+      w.item.scrollIntoView({ block: "nearest", inline: "nearest" });
+      w.open();
+    }
+    sel.value = "";
+  }
+
+  function buildFilters() {
+    const engine = window.hubpnEngine;
+    if (!engine || !engine.cols || !engine.cols.length) return;
+
+    if (!buildFilters._quickBuilt) {
+      buildFilters._quickBuilt = true;
+      for (let i = 0; i < QUICK_FILTER_DEFS.length; i++) {
+        const def = QUICK_FILTER_DEFS[i];
+        quickWidgets[def.key] = buildQuickWidget(def);
+      }
+    }
+    if (!buildFilters._pickerBuilt) {
+      buildFilters._pickerBuilt = true;
+      fillColumnPicker(engine);
+    }
+
+    // keep text inputs in sync (without disturbing the field being typed in)
+    for (const key of ["search", "minAmt", "maxAmt", "from", "to"]) {
+      const el = $(filterElId(key));
+      if (el && document.activeElement !== el && el.value !== String(filters[key] || "")) {
+        el.value = String(filters[key] || "");
+      }
+    }
+    for (const k in quickWidgets) {
+      if (quickWidgets[k]) quickWidgets[k].sync();
+    }
+    renderColumnFilters();
+
+    // event bindings (first call only)
+    if (!buildFilters._bound) {
+      buildFilters._bound = true;
+      ["search", "minAmt", "maxAmt"].forEach((key) => {
+        const el = $(filterElId(key));
+        if (el) el.addEventListener("input", () => {
+          filters[key] = el.value;
+          scheduleShow(300);
+        });
+      });
+      ["from", "to"].forEach((key) => {
+        const el = $(filterElId(key));
+        if (el) el.addEventListener("change", () => {
+          filters[key] = el.value;
+          scheduleShow(20);
+        });
+      });
+      const picker = $("dashColSelect");
+      if (picker) {
+        picker.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            addColumnFilterFromPicker();
+          }
+        });
+      }
+      const addBtn = $("dashColAddBtn");
+      if (addBtn) addBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        addColumnFilterFromPicker();
+      });
+      const clearBtn = $("dashClearBtn");
+      if (clearBtn) clearBtn.addEventListener("click", clearFilters);
+      const chips = $("dashChips");
+      if (chips) {
+        chips.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-dash-chip]");
+          if (btn) {
+            const key = btn.dataset.dashChip;
+            if (!key || !Object.prototype.hasOwnProperty.call(FILTER_DEFAULTS, key)) return;
+            const isArr = Array.isArray(FILTER_DEFAULTS[key]);
+            filters[key] = isArr ? [] : "";
+            if (!isArr) {
+              const el = $(filterElId(key));
+              if (el) el.value = "";
+            }
+            show();
+            return;
+          }
+          const colBtn = e.target.closest("[data-dash-col-chip]");
+          if (colBtn) {
+            const x = colBtn.dataset.dashColChip;
+            if (x && filters.cols && Object.prototype.hasOwnProperty.call(filters.cols, x)) {
+              delete filters.cols[x];
+              show();
+            }
+          }
+        });
+      }
+      const colHost = $("dashColFilters");
+      if (colHost) {
+        colHost.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-col-remove]");
+          if (!btn) return;
+          const x = btn.dataset.colRemove;
+          if (x && filters.cols && Object.prototype.hasOwnProperty.call(filters.cols, x)) {
+            delete filters.cols[x];
+            show();
+          }
+        });
+      }
+    }
+  }
+
+  function filterElId(key) {
+    return {
+      search: "dashSearch",
+      status: "dashFStatus",
+      origin: "dashFOrigin",
+      destination: "dashFDest",
+      month: "dashFMonth",
+      year: "dashFYear",
+      type: "dashFType",
+      brand: "dashFBrand",
+      ageing: "dashFAgeing",
+      from: "dashFFrom",
+      to: "dashFTo",
+      minAmt: "dashFMinAmt",
+      maxAmt: "dashFMaxAmt",
+    }[key];
+  }
+
+  function clearFilters() {
+    closeOpenWidget();
+    filters = freshFilters();
+    ["search", "minAmt", "maxAmt", "from", "to"].forEach((key) => {
+      const el = $(filterElId(key));
+      if (el) el.value = "";
+    });
+    show();
+  }
+
+  const FILTER_LABELS = {
+    search: "Search",
+    status: "Status",
+    origin: "Origin",
+    destination: "Destination",
+    month: "Pick Month",
+    year: "Year",
+    type: "TYPE",
+    brand: "Brand",
+    ageing: "Ageing",
+    from: "Pick Date ≥",
+    to: "Pick Date ≤",
+    minAmt: "Amount ≥",
+    maxAmt: "Amount ≤",
+  };
+
+  function formatSelectedSummary(labels, max) {
+    if (labels.length <= max) return labels.join(", ");
+    return labels.slice(0, max).join(", ") + " +" + (labels.length - max);
+  }
+
+  function renderFilterChips() {
+    const host = $("dashChips");
+    if (!host) return;
+    const engine = window.hubpnEngine;
+    const chips = [];
+    for (const key of Object.keys(FILTER_DEFAULTS)) {
+      if (Array.isArray(FILTER_DEFAULTS[key])) {
+        const vals = normValues(filters[key]);
+        if (!vals.length) continue;
+        const labels = vals.map((v) => (key === "ageing" ? ageingLabel(v) : valueLabel(v)));
+        chips.push(`<button type="button" class="chip" data-dash-chip="${key}" title="Remove filter — ${esc(labels.join(", "))}">` +
+          `<span>${esc(FILTER_LABELS[key])}: ${esc(formatSelectedSummary(labels, 2))}</span> ✕</button>`);
+        continue;
+      }
+      let val = String(filters[key] || "").trim();
+      if (!val) continue;
+      chips.push(`<button type="button" class="chip" data-dash-chip="${key}" title="Remove filter">` +
+        `<span>${esc(FILTER_LABELS[key])}: ${esc(val)}</span> ✕</button>`);
+    }
+    const cols = filters.cols || {};
+    for (const x of Object.keys(cols)) {
+      const vals = normValues(cols[x]);
+      if (!vals.length) continue;
+      const name = columnFilterName(engine, x);
+      const labels = vals.map(valueLabel);
+      chips.push(`<button type="button" class="chip" data-dash-col-chip="${esc(x)}" title="Remove filter — ${esc(name)}: ${esc(labels.join(", "))}">` +
+        `<span>${esc(name)}: ${esc(formatSelectedSummary(labels, 2))}</span> ✕</button>`);
+    }
+    host.innerHTML = chips.join("");
+    host.hidden = chips.length === 0;
+  }
+
+  /* ============================================================
+   * Rendering
+   * ============================================================ */
+  let lastData = null;
+  let lastRefs = null;
+  let lastMetric = "count";
+  let showToken = 0;
+  let drill = null;
+  let drillEditing = null;
+
+  function renderKpis(engine, d) {
+    const cs = engine.changeSummary ? engine.changeSummary() : { added: 0, edited: 0, deleted: 0 };
+    const fCount = activeFilterCount();
+    const hasLocalChanges = cs.added || cs.edited || cs.deleted;
+    const localNote = hasLocalChanges ? ` · local: +${fmtInt(cs.added)} / ${fmtInt(cs.edited)} edit / ${fmtInt(cs.deleted)} del` : "";
+    const shipmentLabel = fCount ? "Filtered Shipments" : "Total Shipments";
+    const kpis = [
+      { label: shipmentLabel, value: fmtInt(d.totalRows), note: (fCount ? `of ${fmtInt(d.universeRows)} rows · ${fmtInt(d.universeRows - d.totalRows)} filtered out` : `${fmtInt(engine.nBase)} original sheet rows`) + localNote, dd: { k: "all", title: shipmentLabel, desc: fCount ? "Rows matching current dashboard filters" : "All rows in the dashboard" } },
+      { label: "Unique CNs", value: fmtInt(d.uniqueCns), note: "Tracking CNs: " + fmtInt(d.trackingRows), dd: { k: "nonblank", x: "B", title: "Unique CNs", desc: `Rows with a CN (Column B) · unique CNs: ${fmtInt(d.uniqueCns)}` } },
+      { label: "Total Amount", value: fmtMoneyCompact(d.amountSum), note: fmtMoneyFull(d.amountSum), dd: { k: "nonblank", x: "K", title: "Total Amount", desc: `Rows with Amount (Column K) · total: ${fmtMoneyFull(d.amountSum)}` } },
+      { label: "Deposit Received", value: fmtMoneyCompact(d.depositSum), note: "Outstanding: " + fmtMoneyCompact(d.amountSum - d.depositSum), dd: { k: "nonblank", x: "L", title: "Deposit Received", desc: `Rows with Deposit Received (Column L) · total: ${fmtMoneyFull(d.depositSum)}` } },
+      { label: "Avg Amount / Row", value: "Rs " + fmtInt(d.avgAmount), note: "Max single: " + fmtMoneyFull(d.amountMax), dd: { k: "all", title: "Avg Amount / Row", desc: "All rows used for the average amount" } },
+      { label: "Tracked Shipments", value: fmtInt(d.trackingRows), note: fmtPct(d.trackingRows, d.totalRows) + " of rows · DeliveryDate " + fmtInt(d.deliveryRows), dd: { k: "nonblank", x: "BO", title: "Tracked Shipments", desc: "Rows with Tracking CN (Column BO)" } },
+    ];
+    const host = $("dashKpis");
+    if (host) {
+      host.innerHTML = kpis.map((k) =>
+        `<div class="kpi dash-kpi kpi-click"${ddClickAttrs(k.dd, "Click to view matching rows — " + k.label)}>` +
+          `<div class="kpi-label">${esc(k.label)}</div>` +
+          `<div class="kpi-value" title="${esc(k.value)}">${esc(k.value)}</div>` +
+          `<div class="kpi-note">${esc(k.note)}</div>` +
+        `</div>`
+      ).join("");
+    }
+  }
+
+  function renderStatusDonut(d) {
+    const top = d.statuses.slice(0, 9);
+    const rest = d.statuses.slice(9);
+    const slices = top.map((s, i) => ({ label: s.label, n: s.n, amt: s.amt, color: STATUS_PALETTE[i], dd: { k: "eq", x: "P", v: s.key } }));
+    if (rest.length) {
+      let n = 0, amt = 0;
+      for (const s of rest) { n += s.n; amt += s.amt; }
+      slices.push({ label: "Other (" + rest.length + ")", n, amt, color: OTHER_COLOR, other: true, dd: { k: "statusOther" } });
+    }
+    const sum = slices.reduce((a, s) => a + s.n, 0) || 1;
+    const R = 70;
+    const C = 2 * Math.PI * R;
+    let off = 0;
+    let circles = "";
+    for (const s of slices) {
+      const len = (s.n / sum) * C;
+      if (len <= 0) continue;
+      const tip = `${s.label}: ${fmtShipments(s.n)} (${fmtPct(s.n, sum)}) · Rs ${fmtInt(s.amt)} · click to view rows`;
+      circles += `<circle cx="100" cy="100" r="${R}" fill="none" stroke="${s.color}" stroke-width="26" ` +
+        `stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" ` +
+        `transform="rotate(-90 100 100)" class="donut-slice"${ddAttr(s.dd)}><title>${esc(tip)}</title></circle>`;
+      off += len;
+    }
+    const donutHost = $("dashStatusDonut");
+    if (donutHost) {
+      const centerDd = ` class="donut-center"${ddAttr({ k: "all", title: "Status Breakdown — Total", desc: "All rows matching current dashboard filters" })}`;
+      donutHost.innerHTML = d.totalRows
+        ? `<svg viewBox="0 0 200 200" role="img" aria-label="Shipments by status">` +
+            `<circle cx="100" cy="100" r="${R}" fill="none" stroke="#eef2f7" stroke-width="26"/>` +
+            circles +
+            `<g${centerDd}><title>Click to view all ${esc(fmtInt(d.totalRows))} rows</title>` +
+            `<text x="100" y="96" text-anchor="middle" class="donut-num">${esc(fmtCompactInt(sum))}</text>` +
+            `<text x="100" y="114" text-anchor="middle" class="donut-sub">Shipments</text></g>` +
+          `</svg>`
+        : `<p class="muted" style="padding:20px 0">No rows match the current filters.</p>`;
+    }
+    const legHost = $("dashStatusLegend");
+    if (legHost) {
+      legHost.innerHTML = slices.map((s) =>
+        `<div class="dleg dleg-click"${ddClickAttrs(s.dd, s.label + ": " + fmtInt(s.n) + " shipments · " + fmtPct(s.n, sum) + " · Rs " + fmtInt(s.amt) + " — click to view rows")}>` +
+          `<span class="dleg-dot" style="background:${s.color}"></span>` +
+          `<span class="dleg-name">${esc(s.label)}</span>` +
+          `<span class="dleg-count">${fmtInt(s.n)}</span>` +
+          `<span class="dleg-pct">${fmtPct(s.n, sum)}</span>` +
+        `</div>`
+      ).join("");
+    }
+  }
+
+  function renderMonthlyChart(d, metric) {
+    const host = $("dashMonthlyChart");
+    const note = $("dashMonthlyNote");
+    if (!host) return;
+    const months = d.months;
+    if (!months.length) {
+      host.innerHTML = `<p class="muted" style="padding:20px 0">Monthly trend ke liye koi valid Pick Month nahi mila.</p>`;
+      if (note) note.textContent = "";
+      return;
+    }
+    const W = 860, H = 300, ml = 62, mr = 14, mt = 16, mb = 56;
+    const pw = W - ml - mr, ph = H - mt - mb;
+    const vals = months.map((m) => (metric === "amount" ? m.amt : m.n));
+    const rawMax = Math.max.apply(null, vals.concat([1]));
+    const max = niceMax(rawMax);
+    const bw = pw / months.length;
+    const barW = Math.min(32, Math.max(5, bw * 0.62));
+    const gradTop = metric === "amount" ? "#0d9488" : "#6366f1";
+    const gradBot = metric === "amount" ? "#22d3ee" : "#a5b4fc";
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly trend">`;
+    svg += `<defs><linearGradient id="dashBarGrad" x1="0" y1="0" x2="0" y2="1">` +
+      `<stop offset="0%" stop-color="${gradTop}"/><stop offset="100%" stop-color="${gradBot}"/>` +
+      `</linearGradient></defs>`;
+    for (let i = 0; i <= 4; i++) {
+      const y = mt + ph - (ph * i) / 4;
+      const v = (max * i) / 4;
+      svg += `<line x1="${ml}" y1="${y.toFixed(1)}" x2="${W - mr}" y2="${y.toFixed(1)}" ` +
+        `stroke="${i === 0 ? "#cbd5e1" : "#e2e8f0"}" stroke-width="1"/>`;
+      svg += `<text x="${ml - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="dchart-axis">` +
+        esc(metric === "amount" ? fmtAxisMoney(v) : fmtAxisCount(v)) + `</text>`;
+    }
+    months.forEach((m, i) => {
+      const v = vals[i];
+      const h = Math.max(0.5, (v / max) * ph);
+      const x = ml + i * bw + (bw - barW) / 2;
+      const y = mt + ph - h;
+      const tip = `${m.labelFull}: ${fmtShipments(m.n)} · Rs ${fmtInt(m.amt)} · click to view rows`;
+      const mdd = ` class="dchart-bar"${ddAttr({ k: "month", v: m.key })}`;
+      svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" ` +
+        `rx="3" fill="url(#dashBarGrad)"${mdd}><title>${esc(tip)}</title></rect>`;
+      const cx = ml + i * bw + bw / 2;
+      const ly = mt + ph + 15;
+      svg += `<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="end" ` +
+        `transform="rotate(-42 ${cx.toFixed(1)} ${ly.toFixed(1)})" class="dchart-xlabel dchart-click"${ddAttr({ k: "month", v: m.key })}>${esc(m.short)}</text>`;
+    });
+    svg += `</svg>`;
+    host.innerHTML = svg;
+
+    const peakIdx = vals.indexOf(rawMax);
+    const peak = months[peakIdx];
+    if (note) {
+      const peakAttrs = ` class="dnote-click"${ddClickAttrs({ k: "month", v: peak.key }, "Click to view " + peak.labelFull + " rows")}`;
+      if (metric === "amount") {
+        const avg = d.amountSum / months.length;
+        note.innerHTML = `Peak amount month: <strong${peakAttrs}>${esc(peak.labelFull)}</strong> — ${fmtMoneyFull(peak.amt)} · Avg/month: ${fmtMoneyCompact(avg)}`;
+      } else {
+        const total = months.reduce((a, m) => a + m.n, 0);
+        note.innerHTML = `Peak month: <strong${peakAttrs}>${esc(peak.labelFull)}</strong> — ${esc(fmtShipments(peak.n))} · Avg/month: ${fmtInt(total / months.length)}`;
+      }
+    }
+  }
+
+  function renderBarList(hostId, items, opts) {
+    opts = opts || {};
+    const host = $(hostId);
+    if (!host) return;
+    if (!items || !items.length || !opts.total) {
+      host.innerHTML = `<p class="muted">No data available.</p>`;
+      return;
+    }
+    const total = opts.total || 1;
+    const max = Math.max.apply(null, items.map((i) => i.n).concat([1]));
+    host.innerHTML = items.map((it, i) => {
+      const width = Math.max(1.2, (it.n / max) * 100);
+      const tip = `${it.label}: ${fmtShipments(it.n)} (${fmtPct(it.n, total)}) · Rs ${fmtInt(it.amt)}`;
+      const bg = it.color || opts.color || "";
+      const payload = opts.drill ? opts.drill(it, i) : null;
+      const dd = payload ? ddAttr(payload) + ` role="button" tabindex="0"` : "";
+      const clickCls = payload ? " dbar-click" : "";
+      const clickTip = payload ? " · click to view rows" : "";
+      return `<div class="dbar${clickCls}"${dd} title="${esc(tip + clickTip)}">` +
+        `<div class="dbar-head">` +
+          `<span class="dbar-label">${opts.rank ? `<span class="dbar-rank">${i + 1}</span>` : ""}${esc(it.label)}</span>` +
+          `<span class="dbar-val">${fmtInt(it.n)}<small>${fmtPct(it.n, total)}</small></span>` +
+        `</div>` +
+        `<div class="dbar-track"><div class="dbar-fill" style="width:${width.toFixed(2)}%${bg ? ";background:" + bg : ""}"></div></div>` +
+      `</div>`;
+    }).join("");
+  }
+
+  function renderStatusTable(d) {
+    const host = $("dashStatusTable");
+    if (!host) return;
+    const colorByKey = new Map();
+    d.statuses.forEach((s, i) => colorByKey.set(s.key, i < 9 ? STATUS_PALETTE[i] : OTHER_COLOR));
+    const total = d.totalRows || 1;
+    const rows = d.statuses.map((s) => {
+      const avg = s.n ? s.amt / s.n : 0;
+      return `<tr class="drow-click"${ddClickAttrs({ k: "eq", x: "P", v: s.key }, "Status " + s.label + " — click to view " + fmtInt(s.n) + " rows")}>` +
+        `<td><span class="sdot" style="background:${colorByKey.get(s.key)}"></span><strong>${esc(s.label)}</strong></td>` +
+        `<td class="num">${fmtInt(s.n)}</td>` +
+        `<td class="num">${fmtPct(s.n, total)}</td>` +
+        `<td class="num">${fmtInt(s.amt)}</td>` +
+        `<td class="num">${fmtInt(avg)}</td>` +
+      `</tr>`;
+    }).join("");
+    const avgTotal = d.totalRows ? d.amountSum / d.totalRows : 0;
+    const foot = `<tr class="drow-click"${ddClickAttrs({ k: "all", title: "Status Details — Total", desc: "All rows matching current dashboard filters" }, "Total — click to view " + fmtInt(d.totalRows) + " rows")}>` +
+      `<td>Total</td>` +
+      `<td class="num">${fmtInt(d.totalRows)}</td>` +
+      `<td class="num">${d.totalRows ? "100.0%" : "0.0%"}</td>` +
+      `<td class="num">${fmtInt(d.amountSum)}</td>` +
+      `<td class="num">${fmtInt(avgTotal)}</td>` +
+    `</tr>`;
+    host.innerHTML = d.statuses.length
+      ? rows + foot
+      : `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">No rows match the current filters.</td></tr>`;
+  }
+
+  function renderFacts(engine, d, ms) {
+    const host = $("dashFacts");
+    const fillHost = $("dashFillRates");
+    if (!host || !fillHost) return;
+    const cs = engine.changeSummary ? engine.changeSummary() : { added: 0, edited: 0, deleted: 0 };
+    const hasChanges = cs.added || cs.edited || cs.deleted;
+    const changeText = hasChanges
+      ? `+${fmtInt(cs.added)} added · ${fmtInt(cs.edited)} edited · ${fmtInt(cs.deleted)} deleted`
+      : "None (original sheet data)";
+    const yHtml = d.years.length
+      ? d.years.map(([y, n]) => {
+          const yr = String(y);
+          const dd = { k: "pickYear", v: yr, title: "Year " + yr, desc: `Pick Month (Column R) year = ${yr}` };
+          return `<span class="dnote-click"${ddClickAttrs(dd, "Year " + yr + ": " + fmtInt(n) + " rows — click to view rows")}>${esc(yr)}: ${fmtInt(n)}</span>`;
+        }).join(" · ")
+      : "—";
+    const fs = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+    const formulaText = fs.loaded
+      ? `Live ✓ · NOW() = ${fs.nowDate} (serial ${fs.now}) · recalc ${fmtInt(ms)} ms`
+      : "Not loaded";
+    const fCount = activeFilterCount();
+    const facts = [
+      { label: "Sheet / source", val: `${engine.meta ? engine.meta.sheet : "all"} · ${(engine.meta && engine.meta.sourceFile) || "master hub pn 10-oct-26.xlsx"}` },
+      { label: "Rows in dashboard", val: `${fmtInt(d.totalRows)} of ${fmtInt(d.universeRows)}${fCount ? ` · ${fCount} filter(s) active` : " · no filters"}`, dd: { k: "all", title: "Rows in dashboard", desc: "All rows matching current dashboard filters" } },
+      { label: "Pick Date range", val: d.pickMin && d.pickMax ? `${d.pickMin} → ${d.pickMax}` : "—", dd: d.pickMin && d.pickMax ? { k: "iso", x: "Q", title: "Pick Date range", desc: `Rows with a valid Pick Date (Column Q) · ${d.pickMin} → ${d.pickMax}` } : null },
+      { label: "Booking Date range", val: d.bookingMin && d.bookingMax ? `${d.bookingMin} → ${d.bookingMax}` : "—", dd: d.bookingMin && d.bookingMax ? { k: "iso", x: "J", title: "Booking Date range", desc: `Rows with a valid Booking Date (Column J) · ${d.bookingMin} → ${d.bookingMax}` } : null },
+      { label: "Last Activity range", val: d.lastMin && d.lastMax ? `${d.lastMin} → ${d.lastMax}` : "—", dd: d.lastMin && d.lastMax ? { k: "iso", x: "V", title: "Last Activity range", desc: `Rows with a valid Last Activity (Column V) · ${d.lastMin} → ${d.lastMax}` } : null },
+      { label: "Year split (Pick Date)", val: yHtml, html: true },
+      { label: "Unique Origins / Destinations", val: `${fmtInt(d.origins.unique)} / ${fmtInt(d.destinations.unique)}` },
+      { label: "Amount range", val: d.totalRows ? `${fmtMoneyFull(d.minAmount)} → ${fmtMoneyFull(d.amountMax)}` : "—", dd: d.totalRows ? { k: "nonblank", x: "K", title: "Amount range", desc: `Rows with Amount (Column K) · range ${fmtMoneyFull(d.minAmount)} → ${fmtMoneyFull(d.amountMax)}` } : null },
+      { label: "Deposit received rows", val: `${fmtInt(d.depositCount)} (${fmtPct(d.depositCount, d.totalRows)}) · ${fmtMoneyCompact(d.depositSum)}`, dd: { k: "nonblank", x: "L", title: "Deposit received rows", desc: "Rows with Deposit Received (Column L)" } },
+      { label: "Tracking data (BO CN)", val: `${fmtInt(d.trackingRows)} (${fmtPct(d.trackingRows, d.totalRows)}) · DeliveryDate ${fmtInt(d.deliveryRows)}`, dd: { k: "nonblank", x: "BO", title: "Tracking data (BO CN)", desc: "Rows with Tracking CN (Column BO)" } },
+      { label: "Local changes", val: changeText },
+      { label: "Live formulas", val: formulaText },
+    ];
+    host.innerHTML = facts.map((f) => {
+      const attrs = f.dd ? ddClickAttrs(f.dd, "Click to view matching rows — " + f.label) : "";
+      const cls = "dfact" + (f.dd ? " dfact-click" : "") + (f.html ? " dfact-html" : "");
+      const inner = f.html ? f.val : esc(f.val);
+      return `<div class="${cls}"${attrs}><span>${esc(f.label)}</span><strong>${inner}</strong></div>`;
+    }).join("");
+
+    fillHost.innerHTML = d.fillRates.map((f) => {
+      const cls = f.pct >= 80 ? "" : f.pct >= 30 ? " warn" : " low";
+      const title = f.label + ": " + fmtInt(f.filled) + " / " + fmtInt(f.total) + " rows";
+      const dd = f.x ? { k: "nonblank", x: f.x, title: "Fill rate — " + f.label, desc: `Rows where ${f.label} is filled (${fmtInt(f.filled)} of ${fmtInt(f.total)})` } : null;
+      const attrs = dd ? ddClickAttrs(dd, title + " — click to view filled rows") : ` title="${esc(title)}"`;
+      return `<div class="dfill${dd ? " dfill-click" : ""}"${attrs}>` +
+        `<div class="dfill-head"><span class="dfill-label">${esc(f.label)}</span>` +
+        `<span class="dfill-val">${fmtInt(f.filled)} · ${f.pct.toFixed(1)}%</span></div>` +
+        `<div class="dfill-track"><div class="dfill-bar${cls}" style="width:${Math.max(0.6, Math.min(100, f.pct)).toFixed(1)}%"></div></div>` +
+      `</div>`;
+    }).join("");
+  }
+
+  function renderInprocessPivot(d) {
+    const host = $("dashPivotTable");
+    if (!host) return;
+    const p = d.inprocessPivot;
+    if (!p) return;
+    const months = p.months;
+    const statusLabels = p.statusLabels;
+    const nCols = 1 + months.length + statusLabels.length + 1;
+    let html = `<thead>` +
+      `<tr class="pivot-group-row">` +
+        `<th class="pivot-left pivot-count">Count of cn</th>` +
+        `<th class="pivot-group" colspan="${months.length}">Column Labels</th>` +
+        `<th class="pivot-group" colspan="${statusLabels.length}">Column Labels</th>` +
+        `<th class="pivot-group pivot-gt-head"></th>` +
+      `</tr>` +
+      `<tr class="pivot-col-row">` +
+        `<th class="pivot-left">Row Labels</th>` +
+        months.map((m) => `<th>${esc(m)}</th>`).join("") +
+        statusLabels.map((m) => `<th>${esc(m)}</th>`).join("") +
+        `<th class="pivot-gt-head">Grand Total</th>` +
+      `</tr>` +
+    `</thead><tbody>`;
+    if (!p.hubs.length) {
+      html += `<tr><td class="pivot-empty muted" colspan="${nCols}">No in-process rows match the current dashboard filters.</td></tr>`;
+    } else {
+      const pcell = (n, attrs, extraCls) => {
+        const cls = "num" + (extraCls ? " " + extraCls : "");
+        if (!n) return `<td class="${cls}"></td>`;
+        return `<td class="${cls} pivot-click" data-pv-cell="1"${attrs} title="Click to view ${esc(String(n))} rows">${esc(String(n))}</td>`;
+      };
+      for (const h of p.hubs) {
+        const hubAttr = ` data-pv-hub="${esc(h.label)}"`;
+        html += `<tr>` +
+          `<th scope="row" class="pivot-left pivot-click" data-pv-cell="1"${hubAttr} title="Click to view all rows of ${esc(h.label)}">${esc(h.label)}</th>` +
+          h.months.map((n, i) => pcell(n, `${hubAttr} data-pv-month="${esc(months[i])}"`, "")).join("") +
+          h.statuses.map((n, i) => pcell(n, `${hubAttr} data-pv-status="${esc(p.statuses[i])}"`, "")).join("") +
+          pcell(h.total, hubAttr, "pivot-gt") +
+        `</tr>`;
+      }
+      const t = p.totals;
+      html += `<tr class="pivot-total-row">` +
+        `<th scope="row" class="pivot-left pivot-click" data-pv-cell="1" title="Click to view all in-process rows">Grand Total</th>` +
+        t.months.map((n, i) => pcell(n, `data-pv-month="${esc(months[i])}"`, "")).join("") +
+        t.statuses.map((n, i) => pcell(n, `data-pv-status="${esc(p.statuses[i])}"`, "")).join("") +
+        pcell(t.total, "", "pivot-gt") +
+      `</tr>`;
+    }
+    html += `</tbody>`;
+    host.innerHTML = html;
+
+    const note = $("dashPivotNote");
+    if (note) {
+      note.textContent = `Count of cn · Row Labels = Column BB main station · months = Column R Pick Month · ` +
+        `statuses = Column P in-process (AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, blank, #N/A) · ` +
+        `Year ${p.year}${p.year === PIVOT_DEFAULT_YEAR && normValues(filters.year).length === 0 ? " (default)" : ""} · ` +
+        `${fmtInt(p.hubs.length)} stations · kisi bhi value par click karein us ke rows dekhne ke liye · dashboard filters applied`;
+    }
+    const badge = $("dashPivotBadge");
+    if (badge) badge.textContent = `${fmtInt(p.totals.total)} in-process CNs · ${p.year}`;
+  }
+
+  /* ============================================================
+   * Pivot drill-down (click a pivot value → show matching rows)
+   * ============================================================ */
+  function pivotRowValue(engine, ref, c) {
+    if (ref < engine.nBase) {
+      const ed = engine.edits && engine.edits.size ? engine.edits.get(ref) : undefined;
+      if (ed && Object.prototype.hasOwnProperty.call(ed, c)) {
+        const v = ed[c];
+        return v == null ? "" : String(v);
+      }
+      const col = engine.cols[c];
+      const v = col.dict[col.ids[ref]];
+      return v == null ? "" : String(v);
+    }
+    const rec = engine.local && engine.local[ref - engine.nBase];
+    const v = rec && rec.values ? rec.values[c] : "";
+    return v == null ? "" : String(v);
+  }
+
+  /* Refs behind one pivot cell using the same rules as computeData's pivot:
+   * Count of cn, in-process status, pivot Year, non-blank/non-#N/A main
+   * station, plus the optional hub / Pick Month / status for the clicked cell. */
+  function pivotCellRefs(engine, opts) {
+    const map = colMap(engine);
+    const cCn = map.B, cStatus = map.P, cHub = map.BB, cYear = map.S, cMonth = map.R;
+    const year = String(opts.year);
+    const hubWanted = opts.hub ? String(opts.hub) : "";
+    const monthWanted = opts.month ? String(opts.month) : "";
+    const statusWanted = opts.status != null ? String(opts.status) : null;
+    const out = [];
+    const match = (ref) => {
+      if (!PIVOT_STATUS_SET.has(pivotRowValue(engine, ref, cStatus))) return false;
+      if (statusWanted !== null && pivotRowValue(engine, ref, cStatus) !== statusWanted) return false;
+      if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
+      if (pivotRowValue(engine, ref, cYear).trim() !== year) return false;
+      if (monthWanted && pivotRowValue(engine, ref, cMonth).trim() !== monthWanted) return false;
+      const hub = pivotRowValue(engine, ref, cHub).trim();
+      if (hub === "" || hub.toUpperCase() === "#N/A") return false;
+      if (hubWanted && hub !== hubWanted) return false;
+      return true;
+    };
+    const refs = opts.refs;
+    if (refs) {
+      for (let k = 0; k < refs.length; k++) {
+        const ref = refs[k];
+        if (match(ref)) out.push(ref);
+      }
+      return out;
+    }
+    const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      if (match(i)) out.push(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) {
+      const ref = engine.nBase + li;
+      if (match(ref)) out.push(ref);
+    }
+    return out;
+  }
+
+  /* Refs behind one Last Activity pivot cell using the same rules as
+   * computeLastActivityPivot (status != CL, cn non-blank, valid 4+ day bucket,
+   * valid main station). opts: { hub, bucketIndex, hubs } — bucketIndex < 0
+   * means all buckets; hubs (optional) limits totals to search-filtered hubs. */
+  function lastActivityCellRefs(engine, opts) {
+    opts = opts || {};
+    const map = colMap(engine);
+    const cCn = map.B, cStatus = map.P, cHub = map.BB, cAi = map.AI;
+    const hubWanted = opts.hub ? String(opts.hub) : "";
+    const bi = opts.bucketIndex != null ? Number(opts.bucketIndex) : -1;
+    const bucketLabel = bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length ? LAST_ACTIVITY_BUCKETS[bi] : null;
+    const allowedHubs = Array.isArray(opts.hubs) && opts.hubs.length ? new Set(opts.hubs.map(String)) : null;
+    const out = [];
+    const match = (ref) => {
+      if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return false;
+      if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
+      const ai = pivotRowValue(engine, ref, cAi);
+      if (bucketLabel !== null) {
+        if (ai !== bucketLabel) return false;
+      } else if (!LAST_ACTIVITY_BUCKET_IDX.has(ai)) {
+        return false;
+      }
+      const hub = pivotRowValue(engine, ref, cHub).trim();
+      if (hub === "" || hub.toUpperCase() === "#N/A") return false;
+      if (hubWanted) {
+        if (hub !== hubWanted) return false;
+      } else if (allowedHubs && !allowedHubs.has(hub)) {
+        return false;
+      }
+      return true;
+    };
+    const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      if (match(i)) out.push(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) {
+      const ref = engine.nBase + li;
+      if (match(ref)) out.push(ref);
+    }
+    return out;
+  }
+
+  function openLastActivityDrill(opts) {
+    const engine = window.hubpnEngine;
+    if (!engine || !$("pivotDrillModal")) return;
+    opts = opts || {};
+    const hub = opts.hub ? String(opts.hub) : "";
+    const bi = opts.bucketIndex != null ? Number(opts.bucketIndex) : -1;
+    const bucket = bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length ? LAST_ACTIVITY_BUCKETS[bi] : "";
+    const hubs = Array.isArray(opts.hubs) && opts.hubs.length ? opts.hubs.map(String) : null;
+    const refs = lastActivityCellRefs(engine, { hub, bucketIndex: bi, hubs });
+    const stationLabel = hub || (hubs ? `Filtered stations (${hubs.length})` : "All stations");
+    const label = bucket ? `${stationLabel} · ${bucket}` : stationLabel;
+    const descParts = [];
+    if (hub) descParts.push(`Station: ${hub}`);
+    else if (hubs) descParts.push(`Stations: ${hubs.length} search-matched`);
+    else descParts.push("All stations");
+    if (bucket) descParts.push(`l.a rang: ${bucket}`);
+    else descParts.push("All 4+ days l.a rang buckets");
+    const desc = descParts.join(" · ") + " · status ≠ CL";
+    const slug = String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "drill";
+    openRowsDrill({
+      refs,
+      title: label,
+      desc,
+      modalTitle: "SHIPMENTS NOT LIVE OVER THEN 03 DAYS — " + label,
+      sub: `Count of cn · ${desc} · Column BB main station / AI l.a rang`,
+      infoNote: "sheet order · live all sheet · status ≠ CL · 4+ days buckets",
+      csvName: `last-activity-${slug}.csv`,
+    });
+  }
+
+  function pivotCellEdited(engine, ref, c) {
+    if (ref >= engine.nBase) return false;
+    const ed = engine.edits && engine.edits.get(ref);
+    return !!(ed && Object.prototype.hasOwnProperty.call(ed, c));
+  }
+
+  function renderPivotDrill() {
+    if (!drill) return;
+    const engine = window.hubpnEngine;
+    if (!engine) return;
+    drillEditing = null;
+    const mode = drill.mode || "rows";
+    const editHint = document.querySelector("#pivotDrillModal .drill-edit-hint");
+    if (editHint) editHint.hidden = mode === "table";
+    const map = colMap(engine);
+    const cols = mode === "table"
+      ? (drill.tableCols || []).map((c) => ({ label: c.label || "", cls: c.cls || "" }))
+      : PIVOT_DRILL_COLS.map((c) => ({ x: c.x, label: c.label, cls: c.cls, c: map[c.x], edit: !!c.edit }));
+    const total = mode === "table" ? (drill.tableRows || []).length : drill.refs.length;
+    const pages = Math.max(1, Math.ceil(total / drill.pageSize));
+    if (drill.page > pages) drill.page = pages;
+    if (drill.page < 1) drill.page = 1;
+    const start = (drill.page - 1) * drill.pageSize;
+    const end = Math.min(total, start + drill.pageSize);
+
+    let html = `<thead><tr>` +
+      cols.map((c) => {
+        const thCls = (c.cls || "") + (c.edit ? " drill-edit-h" : "");
+        const editTitle = c.edit ? ` title="Column ${esc(c.x)} — click any cell to edit"` : "";
+        const mark = c.edit ? ` <span class="drill-edit-mark" aria-hidden="true">✎</span>` : "";
+        return `<th class="${thCls}"${editTitle}>${esc(c.label)}${mark}</th>`;
+      }).join("") +
+      `</tr></thead><tbody>`;
+    if (!total) {
+      html += `<tr><td colspan="${cols.length}" class="muted" style="text-align:center;padding:18px">No rows.</td></tr>`;
+    } else if (mode === "table") {
+      const hl = drill.highlight || null;
+      for (let k = start; k < end; k++) {
+        const row = (drill.tableRows && drill.tableRows[k]) || [];
+        const hlRow = hl && hl.r === k;
+        html += `<tr${hlRow ? ` class="drill-hl-row"` : ""}>` + cols.map((c, ci) => {
+          let v = row[ci];
+          if (v == null) v = "";
+          const cls = [c.cls || "", hlRow && hl.c === ci ? "drill-hl" : ""].filter(Boolean).join(" ");
+          return `<td${cls ? ` class="${cls}"` : ""}>${esc(v)}</td>`;
+        }).join("") + `</tr>`;
+      }
+    } else {
+      for (let k = start; k < end; k++) {
+        const ref = drill.refs[k];
+        const lockedRow = engine.isPublishedLocal && engine.isPublishedLocal(ref);
+        html += `<tr>` + cols.map((c) => {
+          let v = c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "";
+          if (c.x === "K" && v !== "" && Number.isFinite(Number(v))) v = fmtInt(Number(v));
+          if (c.edit && !lockedRow) {
+            const edCls = pivotCellEdited(engine, ref, c.c) ? " drill-edited" : "";
+            return `<td class="${c.cls} drill-edit${edCls}" data-edit-col="${c.c}" data-ref="${ref}" ` +
+              `title="Click to edit ${esc(c.label)}">${esc(v)}</td>`;
+          }
+          if (c.edit && lockedRow) {
+            return `<td class="${c.cls} drill-locked" title="Published row — read-only">${esc(v)}</td>`;
+          }
+          return `<td class="${c.cls}">${esc(v)}</td>`;
+        }).join("") + `</tr>`;
+      }
+    }
+    html += `</tbody>`;
+    const table = $("pivotDrillTable");
+    if (table) table.innerHTML = html;
+
+    const countEl = $("pivotDrillCount");
+    if (countEl) countEl.textContent = mode === "table"
+      ? fmtInt(total) + " " + (drill.countLabel || "rows")
+      : fmtShipments(total);
+    const infoEl = $("pivotDrillInfo");
+    if (infoEl) {
+      infoEl.textContent = total
+        ? `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} · ` +
+          (drill.infoNote || (mode === "table" ? "row order" : "sheet order · dashboard filters applied"))
+        : "No matching rows.";
+    }
+    const pageEl = $("pivotDrillPage");
+    if (pageEl) pageEl.textContent = `${fmtInt(drill.page)} / ${fmtInt(pages)}`;
+    const atFirst = drill.page <= 1, atLast = drill.page >= pages;
+    ["pivotDrillFirst", "pivotDrillPrev"].forEach((id) => { const b = $(id); if (b) b.disabled = atFirst; });
+    ["pivotDrillNext", "pivotDrillLast"].forEach((id) => { const b = $(id); if (b) b.disabled = atLast; });
+    const csvBtn = $("pivotDrillCsv");
+    if (csvBtn) csvBtn.disabled = total === 0;
+    const wrap = $("pivotDrillWrap");
+    if (wrap) wrap.scrollTop = 0;
+  }
+
+  /* Inline editing for clarence (AQ), Remark a (AR), clarence end (AS) in drill-down. */
+  function drillEditColLabel(engine, col) {
+    const def = PIVOT_DRILL_COLS.find((c) => c.edit && colMap(engine)[c.x] === col);
+    return def ? def.label : (engine.cols[col] && engine.cols[col].header) || "value";
+  }
+
+  function cancelDrillEdit() {
+    const st = drillEditing;
+    if (!st) return;
+    drillEditing = null;
+    st.td.classList.remove("drill-editing");
+    st.td.textContent = st.original;
+  }
+
+  function beginDrillEdit(td) {
+    if (!drill || drillEditing) return;
+    const engine = window.hubpnEngine;
+    if (!engine) return;
+    const ref = Number(td.dataset.ref);
+    const col = Number(td.dataset.editCol);
+    if (!Number.isFinite(ref) || !Number.isFinite(col)) return;
+    if (engine.isPublishedLocal && engine.isPublishedLocal(ref)) {
+      notify("Published row read-only hai — edit nahi ho sakta.");
+      return;
+    }
+    const cur = pivotRowValue(engine, ref, col);
+    const label = drillEditColLabel(engine, col);
+    td.classList.add("drill-editing");
+    td.innerHTML = `<input type="text" class="drill-edit-input" value="${esc(cur)}" ` +
+      `aria-label="${esc(label)}" title="Enter = save · Esc = cancel" />`;
+    const input = td.firstElementChild;
+    if (!input) { td.classList.remove("drill-editing"); td.textContent = cur; return; }
+    const st = { td, ref, col, input, original: cur, label };
+    drillEditing = st;
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitDrillEdit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelDrillEdit();
+      }
+    });
+    input.addEventListener("blur", () => {
+      if (drillEditing === st) commitDrillEdit();
+    });
+    input.focus();
+    if (input.select) input.select();
+  }
+
+  async function commitDrillEdit() {
+    const st = drillEditing;
+    if (!st) return;
+    drillEditing = null;
+    const engine = window.hubpnEngine;
+    const td = st.td;
+    const val = st.input ? st.input.value : st.original;
+    if (!engine || val === st.original) {
+      td.classList.remove("drill-editing");
+      td.textContent = st.original;
+      return;
+    }
+    td.classList.add("drill-saving");
+    try {
+      const vals = engine.getRowValues(st.ref);
+      vals[st.col] = val;
+      const changed = await engine.updateRow(st.ref, vals);
+      td.classList.remove("drill-editing", "drill-saving");
+      td.textContent = val;
+      if (changed > 0) {
+        td.classList.toggle("drill-edited", pivotCellEdited(engine, st.ref, st.col));
+        if (window.HubApp && window.HubApp.notifyDataChanged) {
+          window.HubApp.notifyDataChanged({ resetPage: false });
+        } else {
+          refresh();
+        }
+        notify(`Saved ✓ ${st.label} updated`);
+      }
+    } catch (err) {
+      console.error(err);
+      td.classList.remove("drill-editing", "drill-saving");
+      td.textContent = st.original;
+      notify("Save fail ho gaya: " + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  function showDrillModal() {
+    const modal = $("pivotDrillModal");
+    if (!modal) return;
+    renderPivotDrill();
+    modal.hidden = false;
+    document.body.style.overflow = "hidden";
+  }
+
+  function openRowsDrill(cfg) {
+    if (!$("pivotDrillModal")) return;
+    drill = {
+      mode: "rows",
+      refs: cfg.refs || [],
+      page: 1,
+      pageSize: cfg.pageSize || PIVOT_DRILL_PAGE,
+      title: cfg.title || "Rows",
+      desc: cfg.desc || "",
+      csvName: cfg.csvName || "",
+      infoNote: cfg.infoNote || "",
+    };
+    const titleEl = $("pivotDrillTitle");
+    if (titleEl) titleEl.textContent = cfg.modalTitle || cfg.title || "Rows";
+    const subEl = $("pivotDrillSub");
+    if (subEl) subEl.textContent = cfg.sub || cfg.desc || "";
+    showDrillModal();
+  }
+
+  function openTableDrill(cfg) {
+    if (!$("pivotDrillModal")) return;
+    drill = {
+      mode: "table",
+      refs: null,
+      tableCols: cfg.cols || [],
+      tableRows: cfg.rows || [],
+      highlight: cfg.highlight || null,
+      page: 1,
+      pageSize: cfg.pageSize || PIVOT_DRILL_PAGE,
+      title: cfg.title || "Details",
+      desc: cfg.desc || "",
+      csvName: cfg.csvName || "",
+      countLabel: cfg.countLabel || "rows",
+      infoNote: cfg.infoNote || "",
+    };
+    const titleEl = $("pivotDrillTitle");
+    if (titleEl) titleEl.textContent = cfg.modalTitle || cfg.title || "Details";
+    const subEl = $("pivotDrillSub");
+    if (subEl) subEl.textContent = cfg.sub || "";
+    showDrillModal();
+  }
+
+  function openValueDrill(payload) {
+    const engine = window.hubpnEngine;
+    if (!engine || !lastData || !$("pivotDrillModal")) return;
+    const spec = drillSpecForPayload(engine, payload);
+    if (!spec) return;
+    openRowsDrill({
+      refs: spec.refs,
+      title: spec.title,
+      modalTitle: "Dashboard — " + spec.title,
+      sub: `Dashboard drill-down · ${spec.desc}`,
+    });
+  }
+
+  function parseDdPayload(el) {
+    if (!el) return null;
+    try { return JSON.parse(el.getAttribute("data-dd") || "null"); } catch (err) { return null; }
+  }
+
+  function openPivotDrill(cell) {
+    const engine = window.hubpnEngine;
+    const modal = $("pivotDrillModal");
+    if (!engine || !lastData || !lastData.inprocessPivot || !modal) return;
+    const p = lastData.inprocessPivot;
+    const hub = cell.getAttribute("data-pv-hub") || "";
+    const month = cell.getAttribute("data-pv-month") || "";
+    const hasStatus = cell.hasAttribute("data-pv-status");
+    const status = hasStatus ? cell.getAttribute("data-pv-status") : null;
+    const refs = pivotCellRefs(engine, {
+      refs: lastRefs,
+      year: p.year,
+      hub,
+      month,
+      status,
+    });
+    const statusLabel = hasStatus ? (status === "" ? "(blank)" : status) : "";
+    const label = !hub && !month && !hasStatus
+      ? "All stations · Grand Total"
+      : [hub || "All stations", month, statusLabel].filter(Boolean).join(" · ");
+    const descParts = [];
+    if (hub) descParts.push(`Station: ${hub}`);
+    if (month) descParts.push(`Pick Month: ${month}`);
+    if (hasStatus) descParts.push(`Status: ${statusLabel}`);
+    if (!hub && !month && !hasStatus) descParts.push("All in-process rows");
+    const desc = descParts.join(" · ") + ` · Year ${p.year}`;
+    openRowsDrill({
+      refs,
+      title: label,
+      desc,
+      modalTitle: "INPROCESS COD DATA — " + label,
+      sub: `Count of cn · ${desc} · Column BB main station / R Pick Month / P status`,
+    });
+  }
+
+  function closePivotDrill() {
+    const modal = $("pivotDrillModal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    if (!document.querySelector(".modal-backdrop:not([hidden])")) document.body.style.overflow = "";
+    drillEditing = null;
+    drill = null;
+  }
+
+  let drillToastTimer = null;
+  function notify(msg) {
+    const el = $("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(drillToastTimer);
+    drillToastTimer = setTimeout(() => { el.hidden = true; }, 3400);
+  }
+
+  function byteSizeOf(part) {
+    if (typeof part === "string") return new Blob([part]).size;
+    if (part && typeof part.size === "number") return part.size;
+    if (part && typeof part.byteLength === "number") return part.byteLength;
+    return 0;
+  }
+
+  async function downloadPivotDrillCsv() {
+    if (!drill) return;
+    const engine = window.hubpnEngine;
+    if (!engine) return;
+    const tableMode = (drill.mode || "rows") === "table";
+    const refs = drill.refs || [];
+    const tableRows = drill.tableRows || [];
+    const total = tableMode ? tableRows.length : refs.length;
+    if (!total) return;
+    const map = colMap(engine);
+    const cols = tableMode
+      ? (drill.tableCols || []).map((c) => ({ label: c.label || "" }))
+      : PIVOT_DRILL_COLS.map((c) => ({ label: c.label, c: map[c.x] }));
+    const csvCell = (v) => {
+      const s = v == null ? "" : String(v);
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const slug = (drill.title || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "rows";
+    const filename = drill.csvName || (tableMode ? `${slug}.csv` : `inprocess-${slug}.csv`);
+    const headerLine = "\uFEFF" + cols.map((c) => csvCell(c.label)).join(",") + "\r\n";
+    const rowLineAt = (k) => {
+      if (tableMode) {
+        const row = tableRows[k] || [];
+        return cols.map((c, ci) => csvCell(row[ci])).join(",") + "\r\n";
+      }
+      const ref = refs[k];
+      return cols.map((c) => csvCell(c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "")).join(",") + "\r\n";
+    };
+
+    // Native Save As picker must be triggered before the first await (user activation).
+    let handle = null;
+    if (typeof window.showSaveFilePicker === "function" && window.isSecureContext !== false) {
+      try {
+        handle = await window.showSaveFilePicker({
+          suggestedName: filename,
+          types: [{ description: "CSV file", accept: { "text/csv": [".csv"] } }],
+        });
+      } catch (err) {
+        if (err && (err.name === "AbortError" || err.code === 20)) return;
+        console.warn("Save picker unavailable — falling back to browser download:", err);
+        handle = null;
+      }
+    }
+
+    const csvBtn = $("pivotDrillCsv");
+    const prevLabel = csvBtn ? csvBtn.textContent : "";
+    let writer = null;
+    try {
+      if (handle) {
+        try {
+          writer = await handle.createWritable();
+        } catch (err) {
+          console.warn("Save file open failed — falling back to browser download:", err);
+          writer = null;
+        }
+      }
+      if (writer) {
+        if (csvBtn) { csvBtn.disabled = true; csvBtn.textContent = "Saving…"; }
+        await writer.write(headerLine);
+        const BATCH = 1000;
+        let buf = "";
+        for (let k = 0; k < total; k++) {
+          buf += rowLineAt(k);
+          if ((k + 1) % BATCH === 0 || k === total - 1) {
+            await writer.write(buf);
+            buf = "";
+            if (csvBtn) csvBtn.textContent = `Saving… ${fmtInt(k + 1)}/${fmtInt(total)}`;
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+        await writer.close();
+        const outName = (handle && handle.name) || filename;
+        notify(`CSV save ho gayi: ${outName} (${fmtInt(total)} rows)`);
+        return;
+      }
+      const lines = [cols.map((c) => csvCell(c.label)).join(",")];
+      for (let k = 0; k < total; k++) {
+        lines.push(rowLineAt(k).replace(/\r\n$/, ""));
+      }
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (err) {
+      if (writer) { try { await writer.abort(); } catch (e) { /* ignore */ } }
+      console.error(err);
+      notify("CSV save fail ho gaya: " + (err && err.message ? err.message : String(err)));
+    } finally {
+      if (csvBtn) { csvBtn.disabled = false; csvBtn.textContent = prevLabel; }
+    }
+  }
+
+  function drillPage(delta) {
+    if (!drill) return;
+    const total = (drill.mode || "rows") === "table" ? (drill.tableRows || []).length : drill.refs.length;
+    const pages = Math.max(1, Math.ceil(total / drill.pageSize));
+    const target = delta === "first" ? 1 : delta === "last" ? pages : drill.page + delta;
+    drill.page = Math.max(1, Math.min(pages, target));
+    renderPivotDrill();
+  }
+
+  function renderAll(engine, d, ms) {
+    const stamp = new Date();
+    const p = (x) => String(x).padStart(2, "0");
+    const time = `${p(stamp.getHours())}:${p(stamp.getMinutes())}:${p(stamp.getSeconds())}`;
+    const fs = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+    const cs = engine.changeSummary ? engine.changeSummary() : { added: 0, edited: 0, deleted: 0 };
+    const changed = cs.added || cs.edited || cs.deleted;
+    const fCount = activeFilterCount();
+
+    const badge = $("dashRowsBadge");
+    if (badge) {
+      badge.textContent = (fCount ? fmtInt(d.totalRows) + " of " + fmtInt(d.universeRows) : fmtInt(d.totalRows)) +
+        " rows" + (fCount ? " · filtered" : "") + (changed ? " · local changes" : "");
+    }
+    const upd = $("dashUpdated");
+    if (upd) {
+      upd.textContent =
+        `Updated ${time} · calculated in ${fmtInt(ms)} ms` +
+        (fCount ? ` · ${fCount} filter(s) active` : " · full data") +
+        (fs.loaded ? ` · live NOW() = ${fs.nowDate}` : "");
+    }
+    const info = $("dashFilteredInfo");
+    if (info) {
+      info.textContent = fCount
+        ? `Filtered view: ${fmtInt(d.totalRows)} of ${fmtInt(d.universeRows)} rows (${fmtPct(d.totalRows, d.universeRows)}) — neeche ke tamam KPIs, charts aur tables isi filtered data par hain.`
+        : `Full data: tamam ${fmtInt(d.totalRows)} rows par calculate ho raha hai. Upar ke filters se dashboard ko filter karein.`;
+    }
+
+    renderFilterChips();
+    renderKpis(engine, d);
+    renderStatusDonut(d);
+    renderMonthlyChart(d, lastMetric);
+    renderInprocessPivot(d);
+
+    renderBarList("dashOrigins", d.origins.top, {
+      rank: true,
+      total: d.totalRows,
+      color: "linear-gradient(90deg,#4f46e5,#22d3ee)",
+      drill: (it) => ({ k: "eq", x: "F", v: it.label }),
+    });
+    renderBarList("dashDestinations", d.destinations.top, {
+      rank: true,
+      total: d.totalRows,
+      color: "linear-gradient(90deg,#0d9488,#34d399)",
+      drill: (it) => ({ k: "eq", x: "G", v: it.label }),
+    });
+    renderBarList("dashAgeing", d.ageBuckets, {
+      total: d.totalRows,
+      drill: (it, i) => ({ k: "age", v: it.label === "Unknown" ? "unknown" : String(i) }),
+    });
+    renderBarList("dashBrands", d.brands.top, {
+      rank: true,
+      total: d.totalRows,
+      color: "linear-gradient(90deg,#d97706,#fbbf24)",
+      drill: (it) => ({ k: "eq", x: "O", v: it.label }),
+    });
+    renderBarList("dashCouriers", d.couriers.top, {
+      rank: true,
+      total: d.totalRows,
+      color: "linear-gradient(90deg,#7c3aed,#e879f9)",
+      drill: (it) => ({ k: "eq", x: "Z", v: it.label }),
+    });
+
+    const bNote = $("dashBrandsNote");
+    if (bNote) {
+      const bd = { k: "eq", x: "O", v: "", title: "Brand not set", desc: "Rows where Column O BRAND is blank" };
+      bNote.innerHTML = `Column O · BRAND · top 10` +
+        (d.brands.blank.n ? ` · not set: <span class="dnote-click"${ddClickAttrs(bd, "Click to view rows where BRAND is blank")}>${fmtInt(d.brands.blank.n)} (${fmtPct(d.brands.blank.n, d.totalRows)})</span>` : "");
+    }
+    const cNote = $("dashCouriersNote");
+    if (cNote) {
+      const cd = { k: "eq", x: "Z", v: "", title: "Courier not assigned", desc: "Rows where Column Z Courier is blank" };
+      cNote.innerHTML = `Column Z · Courier · top 10` +
+        (d.couriers.blank.n ? ` · not assigned: <span class="dnote-click"${ddClickAttrs(cd, "Click to view rows where Courier is blank")}>${fmtInt(d.couriers.blank.n)} (${fmtPct(d.couriers.blank.n, d.totalRows)})</span>` : "");
+    }
+
+    const oNote = $("dashOriginsNote");
+    if (oNote) oNote.textContent = `Column F · Origin · top 10 of ${fmtInt(d.origins.unique)} origins`;
+    const dNote = $("dashDestinationsNote");
+    if (dNote) dNote.textContent = `Column G · Destination · top 10 of ${fmtInt(d.destinations.unique)} destinations`;
+    const aNote = $("dashAgeingNote");
+    if (aNote) aNote.textContent = `Column T · ageing (live NOW()) · din ke buckets`;
+
+    renderStatusTable(d);
+    renderFacts(engine, d, ms);
+  }
+
+  /* ============================================================
+   * Entry points
+   * ============================================================ */
+  function runShow() {
+    const engine = window.hubpnEngine;
+    if (!engine || !engine.cols || !engine.cols.length) return;
+    buildFilters();
+    const token = ++showToken;
+    const btn = $("dashRefreshBtn");
+    if (btn) btn.disabled = true;
+    const upd = $("dashUpdated");
+    const prevText = upd ? upd.textContent : "";
+    if (upd) upd.textContent = hasActiveDashFilters() ? "Applying filters & calculating dashboard…" : "Calculating full data dashboard…";
+    // yield to paint the loading state before the synchronous aggregation
+    setTimeout(() => {
+      if (token !== showToken) return;
+      const t0 = performance.now();
+      try {
+        const map = colMap(engine);
+        let refs = null;
+        if (hasActiveDashFilters()) refs = buildFilteredRefs(engine, filters, map);
+        const data = computeData(engine, refs, resolvePivotYear(filters));
+        const ms = performance.now() - t0;
+        lastRefs = refs;
+        lastData = data;
+        renderAll(engine, data, ms);
+      } catch (err) {
+        console.error(err);
+        if (upd) upd.textContent = (prevText || "") + " · Error: " + (err && err.message ? err.message : String(err));
+      } finally {
+        if (token === showToken && btn) btn.disabled = false;
+      }
+    }, 30);
+  }
+  function show() { runShow(); }
+  function refresh() { runShow(); }
+
+  function init() {
+    const refreshBtn = $("dashRefreshBtn");
+    if (refreshBtn) refreshBtn.addEventListener("click", refresh);
+    const view = $("view-dashboard");
+    if (view) {
+      view.addEventListener("click", (e) => {
+        const metricBtn = e.target.closest("[data-dash-metric]");
+        if (metricBtn && lastData) {
+          lastMetric = metricBtn.dataset.dashMetric === "amount" ? "amount" : "count";
+          view.querySelectorAll("[data-dash-metric]").forEach((b) => {
+            b.classList.toggle("active", b === metricBtn);
+          });
+          renderMonthlyChart(lastData, lastMetric);
+          return;
+        }
+        const cell = e.target.closest("#dashPivotTable [data-pv-cell]");
+        if (cell) {
+          openPivotDrill(cell);
+          return;
+        }
+        const ddEl = e.target.closest("[data-dd]");
+        if (ddEl && view.contains(ddEl)) openValueDrill(parseDdPayload(ddEl));
+      });
+      view.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const ddEl = e.target.closest ? e.target.closest("[data-dd]") : null;
+        if (!ddEl || !view.contains(ddEl)) return;
+        if (ddEl.closest("[data-dash-metric]")) return;
+        e.preventDefault();
+        openValueDrill(parseDdPayload(ddEl));
+      });
+    }
+
+    /* drill-down modal wiring */
+    const modal = $("pivotDrillModal");
+    if (modal) {
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closePivotDrill();
+      });
+    }
+    const drillTable = $("pivotDrillTable");
+    if (drillTable) {
+      drillTable.addEventListener("click", (e) => {
+        if (e.target.closest("input")) return;
+        const td = e.target.closest("td.drill-edit[data-edit-col]");
+        if (td) beginDrillEdit(td);
+      });
+    }
+    [["pivotDrillClose", closePivotDrill], ["pivotDrillClose2", closePivotDrill],
+     ["pivotDrillFirst", () => drillPage("first")], ["pivotDrillPrev", () => drillPage(-1)],
+     ["pivotDrillNext", () => drillPage(1)], ["pivotDrillLast", () => drillPage("last")],
+     ["pivotDrillCsv", downloadPivotDrillCsv]].forEach(([id, fn]) => {
+      const el = $(id);
+      if (el) el.addEventListener("click", fn);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && drill) closePivotDrill();
+    });
+  }
+
+  init();
+  window.HubDashboard = {
+    show, refresh, computeData, buildFilteredRefs, resolvePivotYear,
+    pivotCellRefs, openPivotDrill, openValueDrill, openTableDrill, closePivotDrill,
+    computeLastActivityPivot, lastActivityCellRefs, openLastActivityDrill,
+    renderPivotDrill, downloadPivotDrillCsv,
+    getDrill: () => drill,
+    getFilters: () => {
+      const out = {};
+      for (const k in filters) {
+        if (k === "cols") {
+          out.cols = {};
+          for (const x in filters.cols || {}) out.cols[x] = normValues(filters.cols[x]);
+        } else {
+          out[k] = Array.isArray(filters[k]) ? filters[k].slice() : filters[k];
+        }
+      }
+      return out;
+    },
+  };
+})();

@@ -1,0 +1,2362 @@
+/* Hub PN Manager — UI wiring for the "all" sheet dataset (255,618 rows × 71 columns).
+ * Depends on js/engine.js (window.HubEngine) and vendor/xlsx.full.min.js (optional, for Excel import/export). */
+(function () {
+  "use strict";
+
+  /* ============================================================
+   * Helpers
+   * ============================================================ */
+  const $ = (id) => document.getElementById(id);
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
+  }
+  function escAttr(v) {
+    return esc(v).replace(/\r?\n/g, " ");
+  }
+
+  const fmtIntFmt = new Intl.NumberFormat("en-US");
+  const fmtNumFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  const fmtInt = (n) => fmtIntFmt.format(Number(n) || 0);
+  const fmtNum = (n) => fmtNumFmt.format(Number(n) || 0);
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+  function dateStamp() {
+    const d = new Date();
+    const p = (x) => String(x).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+  }
+  function fmtDateTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    try {
+      return d.toLocaleString("en-GB", { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch (e) {
+      return d.toISOString();
+    }
+  }
+  function colLetter(c) {
+    let s = "";
+    c = Number(c);
+    while (c >= 0) {
+      s = String.fromCharCode((c % 26) + 65) + s;
+      c = Math.floor(c / 26) - 1;
+    }
+    return s;
+  }
+
+  /* ============================================================
+   * Constants & state
+   * ============================================================ */
+  const ACTION_W = 92;
+  const VIS_KEY = "hubpn_visible_cols_v1";
+  const XLSX_ROW_LIMIT = 30000;
+  const MAX_SUGGESTIONS = 60;
+
+  const CORE_COLS = [0, 1, 5, 6, 7, 10, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 39, 45, 60, 63, 64, 65];
+
+  const QUICK_DEFS = [
+    { key: "status", sel: "qStatus", field: "status", label: "Status", allLabel: "All Status", sort: null },
+    { key: "origin", sel: "qOrigin", field: "origin", label: "Origin", allLabel: "All Origin", sort: null },
+    { key: "destination", sel: "qDestination", field: "destination", label: "Destination", allLabel: "All Destination", sort: null },
+    { key: "month", sel: "qMonth", field: "pickMonth", label: "Pick Month", allLabel: "All Pick Months", sort: "month" },
+    { key: "year", sel: "qYear", field: "year", label: "Year", allLabel: "All Years", sort: "year" },
+    { key: "type", sel: "qType", field: "type", label: "TYPE", allLabel: "All TYPE", sort: null },
+  ];
+
+  const WIDTH_OVERRIDE = {
+    0: 72, 1: 132, 2: 132, 3: 120, 4: 120, 5: 88, 6: 108, 7: 160, 8: 220, 9: 98,
+    10: 88, 11: 124, 12: 104, 13: 150, 14: 110, 15: 68, 16: 98, 17: 88, 18: 64, 19: 66,
+    20: 74, 21: 120, 22: 104, 23: 62, 24: 102, 25: 130, 26: 98, 27: 64, 28: 64, 29: 92,
+    30: 92, 31: 92, 32: 72, 33: 76, 34: 78, 35: 100, 36: 88, 37: 92, 38: 52, 39: 94,
+    40: 78, 41: 104, 42: 124, 43: 170, 44: 88, 45: 180, 46: 112, 47: 120, 48: 140, 49: 104,
+    50: 92, 51: 150, 52: 66, 53: 104, 54: 116, 55: 116, 56: 54, 57: 100, 58: 94, 59: 68,
+    60: 124, 61: 102, 62: 98, 63: 98, 64: 98, 65: 72, 66: 102, 67: 130, 68: 98, 69: 88, 70: 108,
+  };
+
+  const engine = new HubEngine();
+  window.hubpnEngine = engine;
+  const IDX = {};
+  const state = {
+    search: "",
+    quick: { status: [], origin: [], destination: [], month: [], year: [], type: [] },
+    colFilters: {}, // column index -> array of selected values (multi-select)
+    sort: null,
+    page: 1,
+    pageSize: 50,
+    showColFilters: false,
+    visibleCols: [],
+    refs: [],
+  };
+
+  function normVals(v) {
+    if (Array.isArray(v)) {
+      const out = [];
+      for (let i = 0; i < v.length; i++) {
+        const s = v[i] == null ? "" : String(v[i]);
+        if (out.indexOf(s) === -1) out.push(s);
+      }
+      return out;
+    }
+    if (v == null) return [];
+    const s = String(v);
+    return s === "" ? [] : [s];
+  }
+  function hasColFilter(c) {
+    return normVals(state.colFilters[c]).length > 0;
+  }
+  function anyColFilters() {
+    for (const k in state.colFilters) if (hasColFilter(k)) return true;
+    return false;
+  }
+
+  let publishBusy = false;
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 3400);
+  }
+
+  function colWidth(c) {
+    if (WIDTH_OVERRIDE[c]) return WIDTH_OVERRIDE[c];
+    const h = engine.cols[c].header || "";
+    return Math.min(200, Math.max(78, h.length * 7 + 46));
+  }
+  function colX(c) {
+    return engine.cols[c].x || colLetter(c);
+  }
+  function hasActiveFilters() {
+    if (state.search.trim()) return true;
+    for (const def of QUICK_DEFS) if (normVals(state.quick[def.key]).length > 0) return true;
+    return anyColFilters();
+  }
+
+  /* Fast row reader — avoids per-cell Map lookups. Returns `out` (array of strings). */
+  function readRowValues(ref, out) {
+    const nCols = engine.cols.length;
+    if (ref < engine.nBase) {
+      const ed = engine.edits.size ? engine.edits.get(ref) : undefined;
+      for (let c = 0; c < nCols; c++) {
+        if (ed && Object.prototype.hasOwnProperty.call(ed, c)) {
+          const v = ed[c];
+          out[c] = v == null ? "" : v;
+        } else {
+          const col = engine.cols[c];
+          out[c] = col.dict[col.ids[ref]];
+        }
+      }
+    } else {
+      const lv = engine.local[ref - engine.nBase].values;
+      for (let c = 0; c < nCols; c++) {
+        const v = lv[c];
+        out[c] = v == null ? "" : v;
+      }
+    }
+    return out;
+  }
+
+  /* ============================================================
+   * Modals
+   * ============================================================ */
+  function openModal(el) {
+    el.hidden = false;
+    document.body.style.overflow = "hidden";
+  }
+  function closeModal(el) {
+    el.hidden = true;
+    if (!document.querySelector(".modal-backdrop:not([hidden])")) document.body.style.overflow = "";
+  }
+  function isModalOpen(el) { return el && !el.hidden; }
+
+  /* ============================================================
+   * Table rendering
+   * ============================================================ */
+  function renderHead() {
+    const cols = state.visibleCols;
+    if (window.HubMultiSelect) window.HubMultiSelect.closeOpen();
+    const cg = $("dataColgroup");
+    let cgHtml = `<col style="width:${ACTION_W}px" />`;
+    for (let i = 0; i < cols.length; i++) cgHtml += `<col style="width:${colWidth(cols[i])}px" />`;
+    cg.innerHTML = cgHtml;
+
+    let h1 = `<tr><th class="actions-th" style="width:${ACTION_W}px" title="Row actions">Actions</th>`;
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      const col = engine.cols[c];
+      const sticky = i === 0;
+      const sorted = state.sort && state.sort.c === c;
+      const cls = [];
+      if (col.numeric) cls.push("num");
+      if (sticky) cls.push("sticky-col");
+      if (sorted) cls.push("sorted");
+      const style = sticky ? ` style="left:${ACTION_W}px"` : "";
+      const ind = sorted ? (state.sort.dir === "asc" ? "▲" : "▼") : "";
+      const isFx = engine.isFormulaCol ? engine.isFormulaCol(c) : false;
+      const tip = `${col.header || "(blank)"} — column ${colX(c)}${isFx ? " · live formula" : ""} · click to sort`;
+      h1 += `<th class="${cls.join(" ")}" data-col="${c}"${style} title="${escAttr(tip)}">` +
+        `<div class="th-inner"><span class="th-text">${esc(col.header || "(blank)")}</span>` +
+        `<span class="th-col">${esc(colX(c))}</span>` +
+        (isFx ? `<span class="th-fx" title="Live formula column">ƒ</span>` : "") +
+        (ind ? `<span class="sort-ind">${ind}</span>` : "") +
+        `</div></th>`;
+    }
+    h1 += "</tr>";
+
+    let h2 = "";
+    if (state.showColFilters) {
+      const anyColFilter = anyColFilters();
+      h2 = `<tr class="filter-row"><th class="actions-th">` +
+        `<button type="button" class="icon-btn" id="clrColFilters" title="Clear column filters"${anyColFilter ? "" : " hidden"}>Clear</button>` +
+        `</th>`;
+      for (let i = 0; i < cols.length; i++) {
+        const c = cols[i];
+        const sticky = i === 0;
+        const style = sticky ? ` style="left:${ACTION_W}px"` : "";
+        h2 += `<th class="${sticky ? "sticky-col" : ""}" data-col="${c}"${style}>` +
+          `<div class="ms ms-header" data-head-ms="${c}"></div>` +
+          `</th>`;
+      }
+      h2 += "</tr>";
+    }
+    $("dataThead").innerHTML = h1 + h2;
+    if (state.showColFilters) initHeadFilterWidgets();
+  }
+
+  /* Multi-select dropdown filters in the table header row (all columns). */
+  function columnHasBlank(c) {
+    const col = engine.cols[c];
+    if (!col) return false;
+    if (col.ids && typeof col.ids.includes === "function" && col.ids.includes(0)) return true;
+    for (let i = 0; i < engine.local.length; i++) {
+      const v = engine.local[i].values[c];
+      if (v == null || String(v) === "") return true;
+    }
+    if (engine.edits.size) {
+      const pubDeleted = engine.pubDeleted;
+      for (const [ri, ed] of engine.edits) {
+        if (engine.deleted.has(ri)) continue;
+        if (pubDeleted && pubDeleted.has(ri)) continue;
+        if (!Object.prototype.hasOwnProperty.call(ed, c)) continue;
+        if (ed[c] == null || String(ed[c]) === "") return true;
+      }
+    }
+    return false;
+  }
+  function columnFilterOptions(c) {
+    const out = [];
+    let vals = [];
+    try { vals = engine.uniqueFilterValues(c, "raw") || []; } catch (e) { vals = []; }
+    if (vals.length <= 4000) {
+      vals = vals.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+    }
+    if (columnHasBlank(c)) out.push({ value: "", label: "(blank)" });
+    for (let i = 0; i < vals.length; i++) out.push({ value: vals[i], label: vals[i] });
+    return out;
+  }
+  function updateColFilterClearBtn() {
+    const btn = $("clrColFilters");
+    if (btn) btn.hidden = !anyColFilters();
+  }
+  let tableFilterTimer = null;
+  function scheduleTableApply(delay) {
+    clearTimeout(tableFilterTimer);
+    tableFilterTimer = setTimeout(() => applyFilters({ resetPage: true }), delay == null ? 160 : delay);
+  }
+  function initHeadFilterWidgets() {
+    if (!window.HubMultiSelect) return;
+    const hosts = document.querySelectorAll("#dataThead tr.filter-row [data-head-ms]");
+    for (let i = 0; i < hosts.length; i++) {
+      const host = hosts[i];
+      const c = Number(host.dataset.headMs);
+      if (!Number.isFinite(c) || !engine.cols[c]) continue;
+      const col = engine.cols[c];
+      const name = `${colX(c)} · ${col.header || "(blank)"}`;
+      window.HubMultiSelect.create(host, {
+        id: "head:" + c,
+        allLabel: "All",
+        title: "Filter by " + name + " (multi-select)",
+        plainSelected: true,
+        hideCount: true,
+        fixedPanel: true,
+        labelOf: (v) => (v === "" ? "(blank)" : String(v)),
+        getSelected: () => normVals(state.colFilters[c]),
+        setSelected: (arr) => {
+          if (arr.length) state.colFilters[c] = arr;
+          else delete state.colFilters[c];
+          updateColFilterClearBtn();
+          scheduleTableApply(160);
+        },
+        getOptions: () => columnFilterOptions(c),
+      });
+    }
+  }
+
+  function renderBody() {
+    const cols = state.visibleCols;
+    const nCols = engine.cols.length;
+    const refs = state.refs;
+    const total = refs.length;
+    const size = state.pageSize;
+    const pages = Math.max(1, Math.ceil(total / size));
+    if (state.page > pages) state.page = pages;
+    if (state.page < 1) state.page = 1;
+    const start = total ? (state.page - 1) * size : 0;
+    const end = Math.min(total, start + size);
+
+    const tbody = $("dataTbody");
+    if (!total) {
+      tbody.innerHTML = `<tr class="empty-row"><td colspan="${cols.length + 1}">Koi row match nahi hui — search ya filters change karein.</td></tr>`;
+    } else {
+      const vals = new Array(nCols);
+      const parts = [];
+      for (let i = start; i < end; i++) {
+        const ref = refs[i];
+        const isLocal = ref >= engine.nBase;
+        const isPub = isLocal && engine.isPublishedLocal(ref);
+        const isEdited = !isLocal && engine.edits.has(ref);
+        readRowValues(ref, vals);
+        const rowCls = isPub ? "row-published" : isLocal ? "row-local" : isEdited ? "row-edited" : "";
+        parts.push(`<tr data-ref="${ref}" class="${rowCls}">`);
+        if (isPub) {
+          parts.push(`<td class="actions-td"><div class="row-actions">` +
+            `<span class="row-lock" title="Published (shared) row — read-only; edit ya delete nahi ho sakti">🔒 Published</span>` +
+            `</div></td>`);
+        } else {
+          parts.push(`<td class="actions-td"><div class="row-actions">` +
+            `<button type="button" class="icon-btn primary" data-act="edit" data-ref="${ref}" title="Edit row">Edit</button>` +
+            `<button type="button" class="icon-btn danger" data-act="del" data-ref="${ref}" title="Delete row">Del</button>` +
+            `</div></td>`);
+        }
+        for (let k = 0; k < cols.length; k++) {
+          const c = cols[k];
+          const col = engine.cols[c];
+          const v = vals[c];
+          const sticky = k === 0;
+          const cls = [];
+          if (sticky) cls.push("sticky-col");
+          if (col.numeric) cls.push("num");
+          let content;
+          if (c === 15 && v) {
+            const safe = /^[A-Za-z0-9_-]{1,8}$/.test(v) ? ` st-${v.toUpperCase()}` : "";
+            content = `<span class="cell-badge${safe}">${esc(v)}</span>`;
+          } else if (v === "") {
+            cls.push("empty-val");
+            content = "";
+          } else {
+            content = esc(v);
+          }
+          const style = sticky ? ` style="left:${ACTION_W}px"` : "";
+          parts.push(`<td class="${cls.join(" ")}"${style} title="${escAttr(v)}">${content}</td>`);
+        }
+        parts.push("</tr>");
+      }
+      tbody.innerHTML = parts.join("");
+    }
+
+    /* footer / pager */
+    const curTotal = engine.rowCount();
+    let info;
+    if (!total) {
+      info = curTotal ? `No matching rows (of ${fmtInt(curTotal)} total)` : "No rows";
+    } else {
+      const filteredNote = total !== curTotal ? ` filtered (of ${fmtInt(curTotal)} total)` : "";
+      info = `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} rows${filteredNote} · Page ${fmtInt(state.page)} of ${fmtInt(pages)}`;
+    }
+    $("tableInfo").textContent = info;
+    $("pageNum").textContent = `${fmtInt(state.page)} / ${fmtInt(pages)}`;
+    const jump = $("pageJump");
+    jump.max = String(pages);
+    if (document.activeElement !== jump) jump.value = String(state.page);
+    $("firstPage").disabled = $("prevPage").disabled = state.page <= 1;
+    $("nextPage").disabled = $("lastPage").disabled = state.page >= pages;
+  }
+
+  function updateResetButtons() {
+    const s = engine.changeSummary();
+    const totalChanges = s.added + s.edited + s.deleted;
+    const busy = publishBusy;
+    $("resetBtn").disabled = totalChanges === 0 || busy;
+    $("resetBtn2").disabled = totalChanges === 0 || busy;
+    const pubTitle = totalChanges
+      ? `Publish ${fmtInt(totalChanges)} local changes (+${fmtInt(s.added)} added, ${fmtInt(s.edited)} edited, ${fmtInt(s.deleted)} deleted) to live site`
+      : "Koi local change nahi — pehle add / edit / delete karein";
+    const pb = $("publishBtn");
+    if (pb) {
+      pb.disabled = totalChanges === 0 || busy;
+      pb.title = pubTitle;
+    }
+    const pc = $("publishCount");
+    if (pc) pc.textContent = String(totalChanges);
+    const pb2 = $("publishBtn2");
+    if (pb2) {
+      pb2.disabled = totalChanges === 0 || busy;
+      pb2.title = pubTitle;
+      pb2.textContent = totalChanges
+        ? `⇧ Publish Local Changes (${fmtInt(totalChanges)})`
+        : "⇧ Publish Local Changes";
+    }
+  }
+
+  function renderChips() {
+    const chips = [];
+    const q = state.search.trim();
+    if (q) chips.push({ kind: "search", key: "", text: `Search: “${q}”`, title: `Search: ${q}` });
+    const summary = (labels) => {
+      if (labels.length <= 2) return labels.join(", ");
+      return labels.slice(0, 2).join(", ") + " +" + (labels.length - 2);
+    };
+    for (const def of QUICK_DEFS) {
+      const vals = normVals(state.quick[def.key]);
+      if (!vals.length) continue;
+      const labels = vals.map((v) => (v === "" ? "(blank)" : v));
+      const text = `${def.label}: ${summary(labels)}`;
+      chips.push({ kind: "quick", key: def.key, text, title: `${def.label}: ${labels.join(", ")}` });
+    }
+    const keys = Object.keys(state.colFilters).map(Number).sort((a, b) => a - b);
+    for (const c of keys) {
+      const vals = normVals(state.colFilters[c]);
+      if (!vals.length) continue;
+      const labels = vals.map((v) => (v === "" ? "(blank)" : v));
+      const label = `${colX(c)} · ${engine.cols[c].header || "(blank)"}: ${summary(labels)}`;
+      chips.push({ kind: "col", key: String(c), text: label, title: label });
+    }
+    const host = $("activeFilters");
+    if (!chips.length) {
+      host.hidden = true;
+      host.innerHTML = "";
+      return;
+    }
+    host.hidden = false;
+    host.innerHTML = chips.map((ch) =>
+      `<span class="chip"><span title="${escAttr(ch.title)}">${esc(ch.text)}</span>` +
+      `<button type="button" data-chip="${ch.kind}" data-key="${escAttr(ch.key)}" title="Remove filter" aria-label="Remove filter">✕</button></span>`
+    ).join("");
+  }
+
+  function renderFooterMeta() {
+    if (!engine.meta) return;
+    const meta = engine.meta;
+    const s = engine.changeSummary();
+    const changes = s.added + s.edited + s.deleted;
+    let extra = "";
+    if (changes) {
+      const bits = [];
+      if (s.added) bits.push(`+${fmtInt(s.added)} added`);
+      if (s.edited) bits.push(`${fmtInt(s.edited)} edited`);
+      if (s.deleted) bits.push(`${fmtInt(s.deleted)} deleted`);
+      extra = ` · local changes: ${bits.join(", ")} (browser me saved)`;
+    }
+    const pi = engine.publishedInfo;
+    if (pi) {
+      const pbits = [];
+      if (pi.added) pbits.push(`+${fmtInt(pi.added)} added`);
+      if (pi.edited) pbits.push(`${fmtInt(pi.edited)} edited`);
+      if (pi.deleted) pbits.push(`${fmtInt(pi.deleted)} deleted`);
+      extra += ` · published${pi.publishedAt ? " " + fmtDateTime(pi.publishedAt) : ""}` +
+        (pbits.length ? ` (${pbits.join(", ")}, shared read-only)` : "");
+    }
+    const fst = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+    const fx = fst.loaded ? ` · live formulas ✓ (NOW ${fst.nowDate})` : "";
+    $("footerMeta").textContent = `${fmtInt(engine.rowCount())} rows currently (${fmtInt(engine.nBase)} original) · ${engine.nCols()} columns · All Sheet` +
+      (meta.generatedAt ? ` · generated ${meta.generatedAt}` : "") + fx + extra;
+    updateResetButtons();
+  }
+
+  function renderHelpFormulaInfo() {
+    const st = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+    const statusEl = $("helpFormulaStatus");
+    if (statusEl) {
+      statusEl.textContent = st.loaded
+        ? `Live · NOW() = ${st.nowDate} (Excel serial ${st.now}) · full recalc ${fmtInt(st.ms)} ms`
+        : "Not loaded";
+    }
+    const listEl = $("helpLookupSheets");
+    if (listEl && window.HubFormulas && window.HubFormulas.sheetList) {
+      const escHtml = (v) => esc(v);
+      listEl.innerHTML = window.HubFormulas.sheetList.map((s) => {
+        const status = s.loaded ? `${fmtInt(s.rows)} rows` : "packaged, not loaded";
+        const used = s.usedBy && s.usedBy.length ? ` · used by ${escHtml(s.usedBy.join(", "))}` : "";
+        return `<li><code>${escHtml(s.file)}</code> — <strong>${escHtml(s.sheet)}</strong> ` +
+          `(${escHtml(s.kind || "sheet")}) · ${escHtml(status)}${used}` +
+          (s.note ? `<br /><span class="muted">${escHtml(s.note)}</span>` : "") + `</li>`;
+      }).join("");
+    }
+  }
+
+  function renderMeta() {
+    const meta = engine.meta || {};
+    const src = meta.sourceFile || "master hub pn 10-oct-26.xlsx";
+    const sheet = meta.sheet || "all";
+    $("subtitle").textContent = `Sheet "${sheet}" · ${fmtInt(engine.nBase)} rows × ${engine.nCols()} columns · ${src}`;
+    $("footerSource").textContent = `Source: ${src} · sheet "${sheet}"` + (meta.sheetRange ? ` · range ${meta.sheetRange}` : "");
+    const hs = $("helpSource");
+    if (hs) hs.textContent = `${src} · sheet "${sheet}"`;
+    renderHelpFormulaInfo();
+    renderFooterMeta();
+  }
+
+  function filterParams() {
+    const quick = [];
+    for (const def of QUICK_DEFS) {
+      const vals = normVals(state.quick[def.key]);
+      const c = IDX[def.field];
+      if (vals.length && c >= 0) quick.push({ c, values: vals });
+    }
+    const colFilters = [];
+    for (const k of Object.keys(state.colFilters)) {
+      const vals = normVals(state.colFilters[k]);
+      if (vals.length) colFilters.push({ c: Number(k), values: vals });
+    }
+    return { search: state.search, quick: quick.concat(colFilters), sort: state.sort };
+  }
+
+  function applyFilters(opts) {
+    opts = opts || {};
+    if (opts.resetPage !== false) state.page = 1;
+    state.refs = engine.filterSorted(filterParams());
+    renderBody();
+    renderChips();
+    renderFooterMeta();
+    updateColFilterClearBtn();
+  }
+
+  /* ============================================================
+   * Quick filters (multi-select dropdowns)
+   * ============================================================ */
+  const quickWidgets = {};
+
+  function quickOptionsFor(def) {
+    const c = IDX[def.field];
+    if (c === undefined || c < 0) return [];
+    const out = [];
+    let vals = [];
+    try { vals = engine.uniqueFilterValues(c, "raw") || []; } catch (e) { vals = []; }
+    const alpha = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+    if (def.sort === "month") {
+      vals = vals.slice().sort((a, b) => HubEngineUtil.monthSortKey(b) - HubEngineUtil.monthSortKey(a) || a.localeCompare(b));
+    } else if (def.sort === "year") {
+      vals = vals.slice().sort((a, b) => (Number(b) - Number(a)) || String(b).localeCompare(String(a)));
+    } else if (vals.length <= 4000) {
+      vals = vals.slice().sort(alpha);
+    }
+    if (columnHasBlank(c)) out.push({ value: "", label: "(blank)" });
+    for (let i = 0; i < vals.length; i++) out.push({ value: vals[i], label: vals[i] });
+    return out;
+  }
+
+  function buildQuickWidgets() {
+    if (!window.HubMultiSelect) return;
+    for (const def of QUICK_DEFS) {
+      if (quickWidgets[def.key]) continue;
+      const host = $(def.sel);
+      if (!host) continue;
+      quickWidgets[def.key] = window.HubMultiSelect.create(host, {
+        id: "table-quick:" + def.key,
+        allLabel: def.allLabel,
+        shortLabel: def.label,
+        title: "Filter by " + def.label + " (multi-select)",
+        getSelected: () => normVals(state.quick[def.key]),
+        setSelected: (arr) => {
+          state.quick[def.key] = arr;
+          scheduleTableApply(160);
+        },
+        getOptions: () => quickOptionsFor(def),
+        labelOf: (v) => (v === "" ? "(blank)" : String(v)),
+      });
+    }
+  }
+
+  function refreshQuickSelects() {
+    if (!engine.cols.length) return;
+    buildQuickWidgets();
+    for (const def of QUICK_DEFS) {
+      const w = quickWidgets[def.key];
+      if (w) w.sync();
+    }
+  }
+
+  function clearAllFilters() {
+    state.search = "";
+    $("globalSearch").value = "";
+    $("searchClear").hidden = true;
+    for (const def of QUICK_DEFS) {
+      state.quick[def.key] = [];
+      const w = quickWidgets[def.key];
+      if (w) w.sync();
+    }
+    state.colFilters = {};
+    renderHead();
+    applyFilters({ resetPage: true });
+  }
+
+  /* ============================================================
+   * Column chooser
+   * ============================================================ */
+  let colModalSel = new Set();
+
+  function loadVisibleCols() {
+    const all = [];
+    for (let c = 0; c < engine.nCols(); c++) all.push(c);
+    try {
+      const raw = localStorage.getItem(VIS_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          const clean = Array.from(new Set(arr.filter((x) => Number.isInteger(x) && x >= 0 && x < engine.nCols()))).sort((a, b) => a - b);
+          if (clean.length) return clean;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return all;
+  }
+
+  function openColumnsModal() {
+    colModalSel = new Set(state.visibleCols);
+    $("columnSearch").value = "";
+    renderColumnsList();
+    openModal($("columnsModal"));
+  }
+  function renderColumnsList() {
+    const q = $("columnSearch").value.trim().toLowerCase();
+    let html = "";
+    let shown = 0;
+    engine.cols.forEach((col, c) => {
+      const hay = `${colX(c)} ${col.header || ""} ${c}`.toLowerCase();
+      if (q && hay.indexOf(q) === -1) return;
+      shown++;
+      const checked = colModalSel.has(c) ? " checked" : "";
+      const metaTxt = col.nonnull ? `${fmtInt(col.nonnull)} filled` : "empty";
+      html += `<label class="col-item" data-c="${c}" title="${escAttr((col.header || "(blank)") + " — column " + colX(c))}">` +
+        `<input type="checkbox" data-c="${c}"${checked} />` +
+        `<span class="ci-letter">${esc(colX(c))}</span>` +
+        `<span class="ci-name">${esc(col.header || "(blank)")}</span>` +
+        `<span class="ci-meta">${metaTxt}${col.date ? " · date" : ""}</span>` +
+        `</label>`;
+    });
+    $("columnsList").innerHTML = html || `<p class="muted" style="padding:8px 6px">Koi column match nahi hua.</p>`;
+    $("columnsSelectedNote").textContent = `${colModalSel.size} of ${engine.nCols()} columns selected`;
+  }
+  function applyColumnsModal() {
+    if (!colModalSel.size) {
+      toast("Kam az kam ek column select karein.");
+      return;
+    }
+    state.visibleCols = Array.from(colModalSel).sort((a, b) => a - b);
+    try { localStorage.setItem(VIS_KEY, JSON.stringify(state.visibleCols)); } catch (e) { /* ignore */ }
+    $("columnsCount").textContent = String(state.visibleCols.length);
+    closeModal($("columnsModal"));
+    renderHead();
+    renderBody();
+    $("tableWrap").scrollLeft = 0;
+    toast(`${state.visibleCols.length} columns shown`);
+  }
+
+  /* ============================================================
+   * Row add / edit modal
+   * ============================================================ */
+  let rowEditingRef = null;
+  let rowBaseValues = null;
+  let rowReadOnly = false;
+  let rowSaving = false;
+  let datalistsBuilt = false;
+  let datalistsDirty = true;
+  const datalistCols = new Set();
+
+  function ensureRowDatalists() {
+    if (datalistsBuilt && !datalistsDirty) return;
+    let host = $("rowDatalists");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "rowDatalists";
+      host.hidden = true;
+      $("rowForm").appendChild(host);
+    }
+    datalistCols.clear();
+    let html = "";
+    const nCols = engine.nCols();
+    for (let c = 0; c < nCols; c++) {
+      const col = engine.cols[c];
+      if (col.dict.length - 1 > MAX_SUGGESTIONS) continue;
+      const vals = engine.uniqueFilterValues(c);
+      if (!vals.length || vals.length > MAX_SUGGESTIONS) continue;
+      datalistCols.add(c);
+      html += `<datalist id="dl_${c}">` + vals.map((v) => `<option value="${escAttr(v)}"></option>`).join("") + "</datalist>";
+    }
+    host.innerHTML = html;
+    datalistsBuilt = true;
+    datalistsDirty = false;
+  }
+
+  function openRowModal(ref) {
+    ensureRowDatalists();
+    const nCols = engine.nCols();
+    rowEditingRef = ref;
+    const isPubRow = ref !== null && engine.isPublishedLocal && engine.isPublishedLocal(ref);
+    rowReadOnly = !!isPubRow;
+    let values, baseValues, title, hint;
+    if (ref === null) {
+      values = new Array(nCols).fill("");
+      values[0] = String(engine.nextIndex());
+      baseValues = null;
+      title = "Add Row";
+      hint = "Naya record local row ke tor par add hoga (table me sab se neeche). Index (A) khud fill hota hai — aap change bhi kar sakte hain. ƒ wale formula columns save par live calculate honge. Save karne ke baad ye aap ke account par save rehta hai (jab tak publish na karein tab tak sirf aap ko dikhta hai).";
+    } else {
+      values = engine.getRowValues(ref);
+      if (ref < engine.nBase) {
+        baseValues = new Array(nCols);
+        for (let c = 0; c < nCols; c++) baseValues[c] = engine.getBaseValue(ref, c);
+        title = "Edit Row (sheet row)";
+        hint = `Sheet row #${fmtInt(ref + 1)} edit ho rahi hai. Jo cells change karenge wo local edits me save honge (highlight honge); "Reset local changes" se original value wapis aa jayegi. ƒ formula cells locked hain aur input edit karne par live recalculate hote hain.`;
+      } else if (isPubRow) {
+        baseValues = null;
+        title = "Published Row (read-only)";
+        hint = "Ye row shared published data se aayi hai — tamam members ke liye read-only hai. Isay edit ya delete nahi kar sakte. Aap apni nayi local rows add / edit kar sakte hain.";
+      } else {
+        baseValues = values.slice();
+        title = "Edit Local Row";
+        hint = "Ye local row (add / import ki hui) edit ho rahi hai. Save karne par change aap ke account par save rehta hai. Tamam ƒ formula columns (D, E, AT, BH, BP, BQ bhi) input change karne par auto calculate ho kar save hote hain.";
+      }
+    }
+    rowBaseValues = baseValues;
+    $("rowModalTitle").textContent = title;
+    $("rowModalHint").textContent = hint;
+
+    const parts = [];
+    for (let c = 0; c < nCols; c++) {
+      const col = engine.cols[c];
+      const isFormula = ref === null ? engine.isLocalFormulaCol(c) : engine.isFormulaCell(ref, c);
+      const locked = isPubRow || isFormula;
+      const changed = !locked && baseValues && values[c] !== baseValues[c];
+      const listAttr = datalistCols.has(c) && !locked ? ` list="dl_${c}"` : "";
+      const labelCls = [];
+      if (changed) labelCls.push("field-changed");
+      if (isFormula) labelCls.push("field-formula");
+      const labelAttr = labelCls.length ? ` class="${labelCls.join(" ")}"` : "";
+      const fxBadge = isFormula ? `<span class="f-fx" title="Live formula — auto calculated, not editable">ƒ</span>` : "";
+      let roAttr = "";
+      if (isPubRow) {
+        roAttr = ` readonly tabindex="-1" title="Published row — read-only" class="field-locked"`;
+      } else if (isFormula) {
+        roAttr = ` readonly tabindex="-1" title="Live formula cell — value auto calculate hoti hai"` +
+          (values[c] === "" ? ` placeholder="ƒ auto"` : "");
+      }
+      parts.push(`<label data-col="${c}"${labelAttr}>` +
+        `<span>${esc(col.header || "(blank)")}<span class="f-col">${esc(colX(c))}</span>${fxBadge}</span>` +
+        `<input id="rf_${c}" data-col="${c}" type="text" autocomplete="off" spellcheck="false" value="${escAttr(values[c])}"${listAttr}${roAttr} />` +
+        `</label>`);
+    }
+    $("rowFormGrid").innerHTML = parts.join("");
+    const saveBtn = $("rowModalSave");
+    const cancelBtn = $("rowModalCancel");
+    if (saveBtn) saveBtn.hidden = rowReadOnly;
+    if (cancelBtn) cancelBtn.textContent = rowReadOnly ? "Close" : "Cancel";
+    openModal($("rowModal"));
+    const focusCol = IDX.cn >= 0 ? IDX.cn : 0;
+    setTimeout(() => {
+      const el = rowReadOnly ? $("rowModalCancel") : $("rf_" + focusCol);
+      if (el) { el.focus(); if (el.select) el.select(); }
+    }, 30);
+  }
+
+  function closeRowModal() {
+    if (rowSaving) return;
+    closeModal($("rowModal"));
+    rowEditingRef = null;
+    rowBaseValues = null;
+    rowReadOnly = false;
+  }
+
+  async function saveRowForm(e) {
+    e.preventDefault();
+    if (rowSaving) return;
+    if (rowReadOnly || (rowEditingRef !== null && engine.isPublishedLocal && engine.isPublishedLocal(rowEditingRef))) {
+      toast("Published row read-only hai — edit nahi ho sakti.");
+      return;
+    }
+    const nCols = engine.nCols();
+    const vals = new Array(nCols);
+    for (let c = 0; c < nCols; c++) {
+      const inp = $("rf_" + c);
+      vals[c] = inp ? inp.value : "";
+    }
+    const ref = rowEditingRef;
+    const saveBtn = $("rowModalSave");
+
+    if (ref === null) {
+      let any = false;
+      for (let c = 0; c < nCols; c++) if (vals[c].trim() !== "") { any = true; break; }
+      if (!any) { toast("Kam az kam ek field fill karein."); return; }
+      if (vals[0].trim() === "") vals[0] = String(engine.nextIndex());
+      rowSaving = true;
+      saveBtn.disabled = true;
+      try {
+        await engine.addRow(vals);
+        rowSaving = false;
+        closeRowModal();
+        refreshQuickSelects();
+        datalistsDirty = true;
+        const jump = !hasActiveFilters() && !state.sort;
+        applyFilters({ resetPage: false });
+        if (jump) {
+          state.page = Math.max(1, Math.ceil(state.refs.length / state.pageSize));
+          renderBody();
+          const wrap = $("tableWrap");
+          wrap.scrollTop = wrap.scrollHeight;
+        }
+        toast("Row add ho gayi ✓");
+      } catch (err) {
+        console.error(err);
+        toast("Row add nahi hui: " + err.message);
+      } finally {
+        rowSaving = false;
+        saveBtn.disabled = false;
+      }
+      return;
+    }
+
+    rowSaving = true;
+    saveBtn.disabled = true;
+    try {
+      const changed = await engine.updateRow(ref, vals);
+      rowSaving = false;
+      closeRowModal();
+      if (changed > 0) {
+        refreshQuickSelects();
+        datalistsDirty = true;
+        applyFilters({ resetPage: false });
+        toast(`Row updated ✓ (${fmtInt(changed)} cell${changed === 1 ? "" : "s"} changed)`);
+      } else {
+        toast("Koi change nahi hua.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast("Row update nahi hui: " + err.message);
+    } finally {
+      rowSaving = false;
+      saveBtn.disabled = false;
+    }
+  }
+
+  async function handleDeleteRow(ref) {
+    if (engine.isPublishedLocal && engine.isPublishedLocal(ref)) {
+      toast("Published row read-only hai — delete nahi ho sakti.");
+      return;
+    }
+    if (engine.isPublishedDeletedBase && engine.isPublishedDeletedBase(ref)) {
+      toast("Ye row published delete hai — delete nahi ho sakti.");
+      return;
+    }
+    const isLocal = engine.isLocal(ref);
+    const cn = (IDX.cn >= 0 ? engine.getValue(ref, IDX.cn) : "") || engine.getValue(ref, 0);
+    const label = cn ? `CN ${cn}` : `row #${fmtInt(ref + 1)}`;
+    const msg = isLocal
+      ? `Local row (${label}) permanently delete karein?`
+      : `Sheet row (${label}) delete mark karein?\n\nYe local delete hai — "Reset local changes" se wapis aa sakti hai.`;
+    if (!window.confirm(msg)) return;
+    try {
+      const ok = await engine.deleteRow(ref);
+      if (!ok) { toast("Row delete nahi hui."); return; }
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: false });
+      toast("Row deleted ✓");
+    } catch (err) {
+      console.error(err);
+      toast("Delete failed: " + err.message);
+    }
+  }
+
+  /* Refresh dashboard / last-activity pivots when their view is currently visible. */
+  function refreshInsightViews() {
+    const dashView = document.getElementById("view-dashboard");
+    if (dashView && dashView.classList.contains("active") && window.HubDashboard) {
+      window.HubDashboard.refresh();
+    }
+    const laView = document.getElementById("view-lastactivity");
+    if (laView && laView.classList.contains("active") && window.HubLastActivity) {
+      window.HubLastActivity.refresh();
+    }
+  }
+
+  /* Called by other views (e.g. dashboard drill-down inline edit) after they
+   * mutate the engine, so the table, quick filters and dashboard stay in sync. */
+  function notifyDataChanged(opts) {
+    opts = opts || {};
+    if (engine.cols.length) {
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: !!opts.resetPage });
+    }
+    refreshInsightViews();
+  }
+
+  window.HubApp = { openRowModal, notifyDataChanged };
+
+  async function resetAllLocal() {
+    const s = engine.changeSummary();
+    const total = s.added + s.edited + s.deleted;
+    if (!total) { toast("Koi local change nahi hai."); return; }
+    const msg = "Reset local changes?\n\n" +
+      `${fmtInt(s.added)} added, ${fmtInt(s.edited)} edited, ${fmtInt(s.deleted)} deleted rows discard ho jayengi ` +
+      `aur original "all" sheet data wapis aa jayega.` +
+      (engine.publishedInfo ? "\n\nPublished (shared) rows barqarar rahengi." : "");
+    if (!window.confirm(msg)) return;
+    try {
+      await engine.resetLocal();
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: true });
+      refreshInsightViews();
+      toast("Original data restore ho gaya ✓");
+    } catch (err) {
+      console.error(err);
+      toast("Reset failed: " + err.message);
+    }
+  }
+
+  /* ============================================================
+   * Publish modal (Laravel backend → shared published overlay)
+   * ============================================================ */
+  function showPublishMsg(text, cls) {
+    const el = $("publishMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+  function setPublishProgress(text, pct) {
+    const wrap = $("publishProgressWrap");
+    const bar = $("publishProgressBar");
+    const txt = $("publishProgressText");
+    if (!wrap) return;
+    if (!text && !pct) wrap.hidden = true;
+    else wrap.hidden = false;
+    if (bar) bar.style.width = Math.max(0, Math.min(100, Number(pct) || 0)) + "%";
+    if (txt) txt.textContent = text || "";
+  }
+  function renderPublishSummary() {
+    const host = $("publishSummary");
+    if (!host) return;
+    const s = engine.changeSummary();
+    const total = s.added + s.edited + s.deleted;
+    host.innerHTML =
+      `<span class="pub-chip add">+${fmtInt(s.added)} added</span>` +
+      `<span class="pub-chip edit">${fmtInt(s.edited)} edited</span>` +
+      `<span class="pub-chip del">${fmtInt(s.deleted)} deleted</span>` +
+      `<span class="muted">${total
+        ? "Ye changes shared sheet me merge + publish ho jayenge — phir sab members ko nazar aayenge. Publish ke baad aap ke personal changes clear ho jayenge; published rows sab ke liye read-only rahengi."
+        : "Koi personal local change nahi hai — pehle kuch add / edit / delete karein."}</span>`;
+  }
+  function syncPublishGoBtn() {
+    const btn = $("publishGoBtn");
+    if (!btn) return;
+    const s = engine.changeSummary();
+    btn.disabled = publishBusy || (s.added + s.edited + s.deleted) === 0;
+  }
+  function setPublishBusyUi(busy) {
+    publishBusy = !!busy;
+    for (const id of ["publishToken", "publishRemember", "publishMessage", "publishClose", "publishCancel", "publishDownloadBtn"]) {
+      const el = $(id);
+      if (el) el.disabled = publishBusy;
+    }
+    updateResetButtons();
+    syncPublishGoBtn();
+  }
+  function openPublishModal() {
+    if (publishBusy) return;
+    const P = window.HubPublish;
+    if (!P) { toast("Publish module load nahi hua — page refresh karein."); return; }
+    const s = engine.changeSummary();
+    if ((s.added + s.edited + s.deleted) === 0) {
+      toast("Publish karne ke liye koi local change nahi hai.");
+      return;
+    }
+    $("publishMessage").value = "";
+    $("publishMessage").placeholder =
+      `Publish local changes (+${s.added} added, ${s.edited} edited, ${s.deleted} deleted)`;
+    setPublishProgress("", 0);
+    showPublishMsg("", "");
+    renderPublishSummary();
+    syncPublishGoBtn();
+    openModal($("publishModal"));
+    setTimeout(() => {
+      const target = $("publishGoBtn");
+      if (target) target.focus();
+    }, 30);
+  }
+  function closePublishModal() {
+    if (publishBusy) return;
+    closeModal($("publishModal"));
+  }
+  function downloadLocalChangesFile() {
+    const s = engine.changeSummary();
+    if ((s.added + s.edited + s.deleted) === 0) {
+      showPublishMsg("Download karne ke liye koi local change nahi hai.", "err");
+      return;
+    }
+    const patch = engine.collectLocalPatch();
+    const out = {
+      version: 1,
+      publishedAt: new Date().toISOString(),
+      baseRows: patch.baseRows,
+      added: patch.added,
+      edits: patch.edits,
+      deleted: patch.deleted,
+    };
+    const now = new Date();
+    const pad = (x) => String(x).padStart(2, "0");
+    const name = "hubpn-local-changes-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) +
+      "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + ".json";
+    downloadBlob(new Blob([JSON.stringify(out)], { type: "application/json;charset=utf-8" }), name);
+    showPublishMsg(
+      "Changes file download ho gayi: " + name + " (+" + fmtInt(s.added) + " added, " +
+      fmtInt(s.edited) + " edited, " + fmtInt(s.deleted) + " deleted). Isay admin ko dein ya Downloads folder me rakhein.",
+      "ok"
+    );
+  }
+  async function runPublish() {
+    if (publishBusy) return;
+    const P = window.HubPublish;
+    if (!P) { showPublishMsg("Publish module load nahi hua — page refresh karein.", "err"); return; }
+    const s = engine.changeSummary();
+    if ((s.added + s.edited + s.deleted) === 0) {
+      showPublishMsg("Publish karne ke liye koi local change nahi hai.", "err");
+      return;
+    }
+    setPublishBusyUi(true);
+    setPublishProgress("Publish shuru ho raha hai…", 2);
+    showPublishMsg("", "");
+    let result;
+    try {
+      result = await P.publish({
+        commitMessage: $("publishMessage").value.trim(),
+        engine,
+        onProgress: (text, pct) => setPublishProgress(text, pct),
+      });
+    } catch (err) {
+      console.warn("Publish failed:", err);
+      setPublishBusyUi(false);
+      setPublishProgress("", 0);
+      const msg = err && err.message ? err.message : String(err);
+      showPublishMsg("Publish fail ho gaya: " + msg, "err");
+      return;
+    }
+
+    setPublishProgress("Publish ho gaya ✓ — live sheet confirm ho rahi hai…", 82);
+    let live = false;
+    try {
+      live = await P.waitForPublished(result.publishedAt, {
+        onProgress: (text, pct) => setPublishProgress(text, pct),
+      });
+    } catch (err) {
+      console.warn("Published overlay wait failed", err);
+    }
+    // Clear this browser's personal changes; published rows are preserved in memory/overlay.
+    try { await engine.resetLocal(); } catch (err) { console.warn("Local reset after publish failed", err); }
+
+    const doneMsg = `Published ✓ (+${fmtInt(result.counts.added)} added, ${fmtInt(result.counts.edited)} edited, ${fmtInt(result.counts.deleted)} deleted)`;
+    if (live) {
+      setPublishProgress("Shared sheet par publish ho gaya ✓ — page refresh ho raha hai…", 100);
+      showPublishMsg(doneMsg, "ok");
+      await new Promise((r) => setTimeout(r, 700));
+      const url = new URL(window.location.href);
+      url.searchParams.set("_pub", String(Date.now()));
+      window.location.replace(url.toString());
+      return;
+    }
+    setPublishBusyUi(false);
+    renderPublishSummary();
+    setPublishProgress("Publish ho gaya ✓", 100);
+    showPublishMsg(doneMsg + " — page refresh karein (Ctrl+F5).", "warn");
+    refreshQuickSelects();
+    datalistsDirty = true;
+    applyFilters({ resetPage: true });
+    refreshInsightViews();
+  }
+
+  /* ============================================================
+   * Import (CSV / TSV / Excel / JSON)
+   * ============================================================ */
+  const imp = {
+    mode: "bulk",
+    fileName: "",
+    fileSize: 0,
+    sheetName: "",
+    rawRows: null,
+    width: 0,
+    headers: [],
+    dataRows: [],
+    mapping: [],
+    headerOn: true,
+    busy: false,
+    readToken: 0,
+  };
+
+  function showImportMsg(text, cls) {
+    const el = $("importMsg");
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+  function setImportProgress(frac, done, total) {
+    const pct = Math.max(0, Math.min(100, Math.round((Number(frac) || 0) * 100)));
+    $("importProgressBar").style.width = pct + "%";
+    $("importProgressText").textContent = total != null
+      ? `${pct}% · ${fmtInt(done || 0)} / ${fmtInt(total || 0)} rows`
+      : `${pct}%`;
+  }
+
+  function openImportModal(mode) {
+    imp.mode = mode === "upsert" ? "upsert" : "bulk";
+    imp.busy = false;
+    imp.readToken++;
+    imp.rawRows = null;
+    imp.dataRows = [];
+    imp.mapping = [];
+    imp.width = 0;
+    imp.headers = [];
+    imp.fileName = "";
+    imp.fileSize = 0;
+    imp.sheetName = "";
+
+    const upsert = imp.mode === "upsert";
+    $("importTitle").textContent = upsert ? "Import & Update from File" : "Bulk Add from File";
+    $("importModeDesc").textContent = upsert
+      ? "File ke rows match column (default CN) se existing rows se match honge: matching rows update hongi aur naye rows add honge. Aap chahein to 'Only update existing rows' bhi choose kar sakte hain."
+      : "File ke rows table me naye local records ke tor par add honge — lekin agar CN (column B) pehle se table me maujood hai ya file me dobara aata hai to wo row skip ho jayegi. File choose karein — CSV, TSV, Excel (.xlsx / .xls) ya JSON.";
+    $("importGoBtn").textContent = upsert ? "Import Rows" : "Add Rows";
+    $("importGoBtn").disabled = true;
+    $("importHeader").checked = true;
+    $("importNoNew").checked = false;
+    $("importKeepEmpty").checked = true;
+    $("importAutoIndex").checked = true;
+    $("importMatchWrap").hidden = !upsert;
+    $("importNoNewWrap").hidden = !upsert;
+    $("importKeepEmptyWrap").hidden = !upsert;
+    $("importAutoIndexWrap").hidden = false;
+    $("importMatchCol").value = String(IDX.cn >= 0 ? IDX.cn : 0);
+    $("importFileInfo").hidden = true;
+    $("importFileInfo").textContent = "";
+    $("importOptions").hidden = true;
+    $("importMapSection").hidden = true;
+    $("importPreviewSection").hidden = true;
+    $("importProgressWrap").hidden = true;
+    $("importProgressBar").style.width = "0%";
+    $("importProgressText").textContent = "";
+    $("importDzTitle").textContent = "Choose a file or drop it here";
+    $("importFileInput").value = "";
+    $("importMapTable").querySelector("tbody").innerHTML = "";
+    $("importPreviewWrap").innerHTML = "";
+    showImportMsg("", "");
+    openModal($("importModal"));
+  }
+
+  function closeImportModal() {
+    if (imp.busy) return;
+    imp.readToken++;
+    closeModal($("importModal"));
+  }
+
+  function decodeText(buf) {
+    const u8 = new Uint8Array(buf);
+    try {
+      if (u8.length >= 2 && u8[0] === 0xff && u8[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf);
+      if (u8.length >= 2 && u8[0] === 0xfe && u8[1] === 0xff) return new TextDecoder("utf-16be").decode(buf);
+    } catch (e) { /* ignore */ }
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    } catch (e) {
+      try { return new TextDecoder("windows-1252").decode(buf); }
+      catch (e2) { return new TextDecoder("utf-8").decode(buf); }
+    }
+  }
+
+  function detectDelimiter(text) {
+    let sample = text.slice(0, 30000);
+    let line = "";
+    const lines = sample.split(/\r?\n/);
+    for (const l of lines) { if (l.trim() !== "") { line = l; break; } }
+    const cands = [",", "\t", ";", "|"];
+    let best = ",", bestN = 0;
+    for (const d of cands) {
+      let n = 0, inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQ && line[i + 1] === '"') i++;
+          else inQ = !inQ;
+        } else if (!inQ && ch === d) n++;
+      }
+      if (n > bestN) { bestN = n; best = d; }
+    }
+    return best;
+  }
+
+  function parseDelimited(text, delim) {
+    const rows = [];
+    let row = [], cell = "", inQ = false;
+    const n = text.length;
+    for (let i = 0; i < n; i++) {
+      const ch = text[i];
+      if (inQ) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') { cell += '"'; i++; }
+          else inQ = false;
+        } else cell += ch;
+      } else if (ch === '"' && cell === "") {
+        inQ = true;
+      } else if (ch === delim) {
+        row.push(cell);
+        cell = "";
+      } else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && text[i + 1] === "\n") i++;
+        row.push(cell);
+        cell = "";
+        rows.push(row);
+        row = [];
+      } else {
+        cell += ch;
+      }
+    }
+    if (cell !== "" || row.length) {
+      row.push(cell);
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  function cellToStr(v) {
+    if (v == null) return "";
+    if (typeof v === "object") return JSON.stringify(v);
+    return String(v);
+  }
+
+  function jsonToRows(data) {
+    if (Array.isArray(data)) {
+      if (!data.length) return [];
+      if (Array.isArray(data[0])) return data.map((r) => (Array.isArray(r) ? r.map(cellToStr) : [cellToStr(r)]));
+      if (data[0] && typeof data[0] === "object") {
+        const keys = [];
+        const seen = new Set();
+        for (const o of data) {
+          if (o && typeof o === "object") for (const k of Object.keys(o)) if (!seen.has(k)) { seen.add(k); keys.push(k); }
+        }
+        const rows = [keys.slice()];
+        for (const o of data) rows.push(keys.map((k) => cellToStr(o ? o[k] : "")));
+        return rows;
+      }
+      return data.map((v) => [cellToStr(v)]);
+    }
+    if (data && typeof data === "object") {
+      const rowsSrc = data.rows || data.data || data.records;
+      const headers = data.headers || data.columns;
+      if (Array.isArray(rowsSrc)) {
+        if (rowsSrc.length && !Array.isArray(rowsSrc[0]) && typeof rowsSrc[0] === "object") return jsonToRows(rowsSrc);
+        const body = rowsSrc.map((r) => (Array.isArray(r) ? r.map(cellToStr) : [cellToStr(r)]));
+        if (Array.isArray(headers)) {
+          const hdr = headers.map(cellToStr);
+          const width = Math.max(hdr.length, body.reduce((m, r) => Math.max(m, r.length), 0));
+          const pad = (r) => { const a = r.slice(); while (a.length < width) a.push(""); return a; };
+          return [pad(hdr)].concat(body.map(pad));
+        }
+        return body;
+      }
+    }
+    throw new Error("JSON me rows array nahi mila.");
+  }
+
+  async function parseImportFile(file) {
+    const name = String(file.name || "").toLowerCase();
+    const ext = name.indexOf(".") !== -1 ? name.slice(name.lastIndexOf(".") + 1) : "";
+    const type = String(file.type || "").toLowerCase();
+
+    if (ext === "xlsx" || ext === "xls" || ext === "xlsm" || type.indexOf("spreadsheet") !== -1) {
+      if (typeof XLSX === "undefined") throw new Error("Excel library load nahi hui (vendor/xlsx.full.min.js).");
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(new Uint8Array(buf), { type: "array", cellDates: true });
+      if (!wb.SheetNames || !wb.SheetNames.length) throw new Error("Excel file me koi sheet nahi hai.");
+      const sheetName = wb.SheetNames[0];
+      const ws = wb.Sheets[sheetName];
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "", blankrows: false, dateNF: "yyyy-mm-dd" });
+      return { rows: aoa.map((r) => (Array.isArray(r) ? r.map(cellToStr) : [cellToStr(r)])), sheetName };
+    }
+
+    if (ext === "json" || type.indexOf("json") !== -1) {
+      const text = decodeText(await file.arrayBuffer());
+      let data;
+      try { data = JSON.parse(text); }
+      catch (e) { throw new Error("JSON file valid nahi hai (" + e.message + ")."); }
+      return { rows: jsonToRows(data), sheetName: "" };
+    }
+
+    /* CSV / TSV / TXT */
+    const buf = await file.arrayBuffer();
+    let text = decodeText(buf);
+    let delim = null;
+    const sepMatch = /^sep=(.)\r?\n/i.exec(text);
+    if (sepMatch) {
+      delim = sepMatch[1];
+      text = text.slice(sepMatch[0].length);
+    }
+    if (!delim) delim = ext === "tsv" ? "\t" : detectDelimiter(text);
+    return { rows: parseDelimited(text, delim), sheetName: "" };
+  }
+
+  function normHeader(s) {
+    return String(s == null ? "" : s).toLowerCase().replace(/\s+/g, " ").trim();
+  }
+  function compactHeader(s) {
+    return normHeader(s).replace(/[^a-z0-9]/g, "");
+  }
+  function autoMapHeaders(headers, width) {
+    const cols = engine.cols;
+    const byNorm = new Map();
+    const byCompact = new Map();
+    cols.forEach((c, i) => {
+      const k = normHeader(c.header);
+      if (!byNorm.has(k)) byNorm.set(k, []);
+      byNorm.get(k).push(i);
+      const kc = compactHeader(c.header);
+      if (kc) {
+        if (!byCompact.has(kc)) byCompact.set(kc, []);
+        byCompact.get(kc).push(i);
+      }
+    });
+    const aliases = {
+      sr: 0, srno: 0, sno: 0, serial: 0, serialno: 0, index: 0, "0": 0,
+      consigneename: 7, address: 8, consigneeaddress: 8, cod: 10, codamount: 10,
+      bookingdate: 9, pickdate: 16, pickmonth: 17, year: 18, lastactivity: 21,
+      customername: 7, customer: 7, receiver: 7, receivername: 7, phone: 7, contact: 7,
+    };
+    const used = new Set();
+    const mapping = new Array(width).fill(-1);
+    for (let j = 0; j < width; j++) {
+      const h = headers[j];
+      if (!h) continue;
+      const hn = normHeader(h);
+      const hc = compactHeader(h);
+      if (!hc) continue;
+      const cands = byNorm.get(hn) || [];
+      let pick = cands.find((i) => !used.has(i) && cols[i].header === h);
+      if (pick === undefined) pick = cands.find((i) => !used.has(i));
+      if (pick === undefined) {
+        const cc = byCompact.get(hc) || [];
+        pick = cc.find((i) => !used.has(i));
+      }
+      if (pick === undefined && Object.prototype.hasOwnProperty.call(aliases, hc)) {
+        const a = aliases[hc];
+        if (a < cols.length && !used.has(a)) pick = a;
+      }
+      if (pick !== undefined) {
+        mapping[j] = pick;
+        used.add(pick);
+      }
+    }
+    return mapping;
+  }
+
+  function mappedCount() {
+    let n = 0;
+    for (let j = 0; j < imp.mapping.length; j++) if (imp.mapping[j] >= 0) n++;
+    return n;
+  }
+
+  function rebuildImportTable() {
+    const raw = imp.rawRows || [];
+    const headerOn = $("importHeader").checked;
+    imp.headerOn = headerOn;
+    let width = 0;
+    for (const r of raw) if (r.length > width) width = r.length;
+    if (!width) throw new Error("File me koi column nahi mila.");
+
+    const norm = new Array(raw.length);
+    for (let i = 0; i < raw.length; i++) {
+      const src = raw[i];
+      const a = new Array(width);
+      for (let j = 0; j < width; j++) {
+        const v = src[j];
+        a[j] = v == null ? "" : String(v).trim();
+      }
+      norm[i] = a;
+    }
+    let headers, data;
+    if (headerOn) {
+      headers = norm[0];
+      data = norm.slice(1);
+    } else {
+      headers = new Array(width);
+      for (let j = 0; j < width; j++) headers[j] = "Column " + (j + 1);
+      data = norm;
+    }
+    data = data.filter((r) => {
+      for (let j = 0; j < r.length; j++) if (r[j] !== "") return true;
+      return false;
+    });
+    imp.width = width;
+    imp.headers = headers;
+    imp.dataRows = data;
+    imp.mapping = headerOn
+      ? autoMapHeaders(headers, width)
+      : Array.from({ length: width }, (_, j) => (j < engine.nCols() ? j : -1));
+
+    $("importFileInfo").textContent = `✓ ${imp.fileName} · ${fmtBytes(imp.fileSize)}` +
+      (imp.sheetName ? ` · sheet: ${imp.sheetName}` : "") +
+      ` · ${fmtInt(data.length)} data rows · ${width} columns`;
+    $("importMapSection").hidden = false;
+    $("importPreviewSection").hidden = false;
+    renderImportMapping();
+    renderImportPreview();
+    updateImportGo();
+    if (!data.length) showImportMsg("File me header ke baad koi data row nahi mili. Agar file me header row nahi hai to \"First row contains column headers\" uncheck karein.", "warn");
+    else showImportMsg("", "");
+  }
+
+  function renderImportMapping() {
+    const width = imp.width;
+    const sampleRow = imp.dataRows[0] || [];
+    const parts = [];
+    for (let j = 0; j < width; j++) {
+      const label = imp.headerOn ? (imp.headers[j] || "(blank header)") : "Column " + (j + 1);
+      const sample = sampleRow[j] || "";
+      const sampleShort = sample.length > 42 ? sample.slice(0, 42) + "…" : sample;
+      let opts = `<option value="-1"${imp.mapping[j] === -1 ? " selected" : ""}>— Skip this column —</option>`;
+      for (let i = 0; i < engine.nCols(); i++) {
+        const c = engine.cols[i];
+        opts += `<option value="${i}"${imp.mapping[j] === i ? " selected" : ""}>${esc(colX(i))} · ${esc(c.header || "(blank)")} (#${i})</option>`;
+      }
+      parts.push(`<tr><td><span class="map-src">${esc(label)}</span></td>` +
+        `<td title="${escAttr(sample)}">${esc(sampleShort)}</td>` +
+        `<td><select data-src="${j}">${opts}</select></td></tr>`);
+    }
+    $("importMapTable").querySelector("tbody").innerHTML = parts.join("");
+    updateImportMapCount();
+  }
+
+  function updateImportMapCount() {
+    $("importMapCount").textContent = `${mappedCount()} of ${imp.width} file columns mapped to sheet columns`;
+  }
+
+  function renderImportPreview() {
+    const pairs = [];
+    for (let j = 0; j < imp.mapping.length; j++) if (imp.mapping[j] >= 0) pairs.push([j, imp.mapping[j]]);
+    const count = imp.dataRows.length;
+    const rows = imp.dataRows.slice(0, 5);
+    $("importPreviewCount").textContent = `${fmtInt(count)} data rows · showing first ${rows.length}` +
+      (pairs.length ? "" : " · koi column mapped nahi");
+    const host = $("importPreviewWrap");
+    if (!pairs.length) {
+      host.innerHTML = `<p class="muted" style="padding:10px 12px">Column mapping me kam az kam ek column select karein.</p>`;
+      return;
+    }
+    let html = "<table><thead><tr>";
+    for (const p of pairs) html += `<th>${esc(colX(p[1]))} · ${esc(engine.cols[p[1]].header || "(blank)")}</th>`;
+    html += "</tr></thead><tbody>";
+    for (const r of rows) {
+      html += "<tr>";
+      for (const p of pairs) {
+        const v = r[p[0]] || "";
+        html += `<td title="${escAttr(v)}">${esc(v)}</td>`;
+      }
+      html += "</tr>";
+    }
+    html += "</tbody></table>";
+    host.innerHTML = html;
+  }
+
+  function updateImportGo() {
+    if (imp.busy) return;
+    const n = imp.dataRows.length;
+    const mapped = mappedCount();
+    $("importGoBtn").disabled = !(n > 0 && mapped > 0);
+    $("importGoBtn").textContent = imp.mode === "upsert"
+      ? (n ? `Import ${fmtInt(n)} Rows` : "Import Rows")
+      : (n ? `Add ${fmtInt(n)} Rows` : "Add Rows");
+  }
+
+  async function handleImportFile(file) {
+    if (!file || imp.busy) return;
+    const token = ++imp.readToken;
+    showImportMsg("", "");
+    $("importFileInput").value = "";
+    $("importGoBtn").disabled = true;
+    $("importOptions").hidden = true;
+    $("importMapSection").hidden = true;
+    $("importPreviewSection").hidden = true;
+    $("importProgressWrap").hidden = true;
+    imp.rawRows = null;
+    imp.dataRows = [];
+    imp.mapping = [];
+    $("importDzTitle").textContent = "Choose a file or drop it here";
+    $("importFileInfo").hidden = false;
+    $("importFileInfo").textContent = `Reading "${file.name}" (${fmtBytes(file.size)})…`;
+    try {
+      const parsed = await parseImportFile(file);
+      if (token !== imp.readToken) return;
+      if (!parsed.rows || !parsed.rows.length) throw new Error("File me koi row nahi mili.");
+      imp.fileName = file.name;
+      imp.fileSize = file.size;
+      imp.sheetName = parsed.sheetName || "";
+      imp.rawRows = parsed.rows;
+      $("importOptions").hidden = false;
+      rebuildImportTable();
+    } catch (err) {
+      if (token !== imp.readToken) return;
+      console.error(err);
+      imp.rawRows = null;
+      imp.dataRows = [];
+      imp.mapping = [];
+      $("importFileInfo").textContent = `✕ ${file.name} · ${fmtBytes(file.size)}`;
+      $("importOptions").hidden = true;
+      showImportMsg("File read nahi hui: " + err.message, "err");
+    }
+  }
+
+  function buildImportList() {
+    const nCols = engine.nCols();
+    const pairs = [];
+    for (let j = 0; j < imp.mapping.length; j++) if (imp.mapping[j] >= 0) pairs.push([j, imp.mapping[j]]);
+    const rows = imp.dataRows;
+    const out = new Array(rows.length);
+    for (let r = 0; r < rows.length; r++) {
+      const src = rows[r];
+      const vals = new Array(nCols).fill("");
+      for (let k = 0; k < pairs.length; k++) {
+        const v = src[pairs[k][0]];
+        if (v !== "" && v != null) vals[pairs[k][1]] = v;
+      }
+      out[r] = vals;
+    }
+    return out;
+  }
+
+  async function runImport() {
+    if (imp.busy || !imp.dataRows.length) return;
+    if (!mappedCount()) { showImportMsg("Pehle kam az kam ek column map karein.", "warn"); return; }
+    const n = imp.dataRows.length;
+    const mode = imp.mode;
+    imp.busy = true;
+    const disableIds = ["importGoBtn", "importCancel", "importClose", "importHeader", "importNoNew", "importKeepEmpty", "importAutoIndex", "importAutoMapBtn", "importMatchCol", "importChooseBtn"];
+    for (const id of disableIds) $(id).disabled = true;
+    $("importProgressWrap").hidden = false;
+    setImportProgress(0, 0, n);
+    showImportMsg(`Importing ${fmtInt(n)} rows…`, "");
+    await tick();
+    try {
+      const list = buildImportList();
+      let msg;
+      let msgCls = "ok";
+      if (mode === "upsert") {
+        const res = await engine.upsertRows(list, {
+          matchCol: Number($("importMatchCol").value),
+          keepEmpty: $("importKeepEmpty").checked,
+          onlyExisting: $("importNoNew").checked,
+          autoIndex: $("importAutoIndex").checked,
+          onProgress: (f, d, t) => setImportProgress(f, d || 0, t || n),
+        });
+        msg = `Import complete — ${fmtInt(res.updated)} updated, ${fmtInt(res.added)} added, ${fmtInt(res.skipped)} skipped` +
+          (res.unchanged ? `, ${fmtInt(res.unchanged)} unchanged` : "") + ".";
+        toast(`Import complete ✓ — ${fmtInt(res.updated)} updated, ${fmtInt(res.added)} added`);
+      } else {
+        const res = await engine.bulkAdd(list, {
+          autoIndex: $("importAutoIndex").checked,
+          skipExisting: true,
+          matchCol: IDX.cn >= 0 ? IDX.cn : 1,
+          onProgress: (f, d, t) => setImportProgress(f, d, t),
+        });
+        const skipped = res.skipped || 0;
+        if (res.added > 0) {
+          msg = `${fmtInt(res.added)} rows bulk add ho gaye ✓` +
+            (skipped ? ` · ${fmtInt(skipped)} rows skipped (CN pehle se table me hai ya file me duplicate hai)` : "");
+          toast(`${fmtInt(res.added)} rows added ✓` + (skipped ? ` · ${fmtInt(skipped)} skipped` : ""));
+        } else {
+          msg = `Koi nayi row add nahi hui — ${fmtInt(skipped)} rows skipped (CN pehle se table me hai ya file me duplicate hai).`;
+          msgCls = "warn";
+          toast(`${fmtInt(skipped)} rows skipped — CN already exists`);
+        }
+      }
+      setImportProgress(1, n, n);
+
+      /* clear pending file so the same rows can't be imported twice by mistake */
+      imp.rawRows = null;
+      imp.dataRows = [];
+      imp.mapping = [];
+      imp.width = 0;
+      imp.fileName = "";
+      $("importOptions").hidden = true;
+      $("importMapSection").hidden = true;
+      $("importPreviewSection").hidden = true;
+      $("importFileInfo").hidden = true;
+      $("importDzTitle").textContent = "Choose a file or drop it here";
+      $("importMapTable").querySelector("tbody").innerHTML = "";
+      $("importPreviewWrap").innerHTML = "";
+      showImportMsg(msg, msgCls);
+
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: true });
+      $("importGoBtn").textContent = mode === "upsert" ? "Import Rows" : "Add Rows";
+    } catch (err) {
+      console.error(err);
+      showImportMsg("Import fail ho gaya: " + err.message, "err");
+    } finally {
+      imp.busy = false;
+      for (const id of disableIds) $(id).disabled = false;
+      if (imp.dataRows.length) {
+        $("importOptions").hidden = false;
+        $("importMapSection").hidden = false;
+        $("importPreviewSection").hidden = false;
+        updateImportGo();
+      } else {
+        $("importGoBtn").disabled = true;
+      }
+    }
+  }
+
+  /* ============================================================
+   * Export (CSV / JSON / XLSX)
+   * ============================================================ */
+  const exp = { busy: false };
+
+  function showExportMsg(text, cls) {
+    const el = $("exportMsg");
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+  function setExportProgress(frac, text) {
+    const pct = Math.max(0, Math.min(100, Math.round((Number(frac) || 0) * 100)));
+    $("exportProgressBar").style.width = pct + "%";
+    $("exportProgressText").textContent = text || `${pct}%`;
+  }
+
+  function openExportModal(opts) {
+    opts = opts || {};
+    $("exportAllCount").textContent = `(${fmtInt(engine.rowCount())} rows)`;
+    $("exportFilteredCount").textContent = `(${fmtInt(state.refs.length)} rows)`;
+    const scope = opts.scope || (hasActiveFilters() ? "filtered" : "all");
+    const scopeEl = document.querySelector(`input[name="exportScope"][value="${scope}"]`);
+    if (scopeEl) scopeEl.checked = true;
+    const format = opts.format || "csv";
+    const fmtEl = document.querySelector(`input[name="exportFormat"][value="${format}"]`);
+    if (fmtEl) fmtEl.checked = true;
+    $("exportProgressWrap").hidden = true;
+    $("exportProgressBar").style.width = "0%";
+    $("exportProgressText").textContent = "";
+    $("exportGoBtn").disabled = false;
+    $("exportCancel").disabled = false;
+    $("exportClose").disabled = false;
+    $("exportGoBtn").textContent = "Download";
+    showExportMsg("", "");
+    openModal($("exportModal"));
+    if (opts.autoRun) runExport(scope, format);
+  }
+
+  function closeExportModal() {
+    if (exp.busy) return;
+    closeModal($("exportModal"));
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { try { a.remove(); URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 2000);
+  }
+
+  const EXPORT_MIME = {
+    csv: "text/csv;charset=utf-8",
+    json: "application/json;charset=utf-8",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  };
+  const EXPORT_PICKER_TYPES = {
+    csv: [{ description: "CSV file", accept: { "text/csv": [".csv"] } }],
+    json: [{ description: "JSON file", accept: { "application/json": [".json"] } }],
+    xlsx: [{
+      description: "Excel workbook",
+      accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] },
+    }],
+  };
+
+  function canUseFilePicker() {
+    return typeof window.showSaveFilePicker === "function" && window.isSecureContext !== false;
+  }
+
+  /* Native Save As dialog + direct-to-disk streaming. Big blobs (100+ MB) sometimes
+   * fail in embedded browsers / download managers, so prefer showSaveFilePicker when
+   * available and fall back to the classic Blob download otherwise.
+   * NOTE: call this before any await so the click's user activation is still valid. */
+  async function pickExportTarget(format, filename) {
+    if (!canUseFilePicker()) return { mode: "blob" };
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: EXPORT_PICKER_TYPES[format] || EXPORT_PICKER_TYPES.csv,
+      });
+      return { mode: "file", handle, filename: (handle && handle.name) || filename };
+    } catch (err) {
+      if (err && (err.name === "AbortError" || err.code === 20)) return { mode: "cancel" };
+      console.warn("Save picker unavailable — falling back to browser download:", err);
+      return { mode: "blob" };
+    }
+  }
+
+  function partBytes(part) {
+    if (typeof part === "string") return new Blob([part]).size;
+    if (part && typeof part.size === "number") return part.size;
+    if (part && typeof part.byteLength === "number") return part.byteLength;
+    return 0;
+  }
+
+  async function openExportSink(target, mime) {
+    if (target && target.mode === "file" && target.handle) {
+      try {
+        const writer = await target.handle.createWritable();
+        let bytes = 0;
+        let closed = false;
+        const sink = {
+          isFile: true,
+          async write(part) { await writer.write(part); bytes += partBytes(part); },
+          async finish() { await writer.close(); closed = true; return { bytes }; },
+          async abort() {
+            if (closed) return;
+            closed = true;
+            try { await writer.abort(); } catch (e) { /* ignore */ }
+          },
+        };
+        return { sink, mode: "file", filename: target.filename || "" };
+      } catch (err) {
+        console.warn("Save file open failed — falling back to browser download:", err);
+      }
+    }
+    const chunks = [];
+    let bytes = 0;
+    const sink = {
+      isFile: false,
+      async write(part) { chunks.push(part); bytes += partBytes(part); },
+      async finish() { return { blob: new Blob(chunks, { type: mime }), bytes }; },
+      async abort() {},
+    };
+    return { sink, mode: "blob", filename: "" };
+  }
+
+  function csvCell(v) {
+    const s = v == null ? "" : String(v);
+    if (/[",\r\n]/.test(s) || /^[ \t]|[ \t]$/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  async function exportCsv(refs, sink) {
+    const nCols = engine.nCols();
+    const total = refs.length;
+    let header = "";
+    for (let c = 0; c < nCols; c++) header += (c ? "," : "") + csvCell(engine.cols[c].header);
+    await sink.write("\uFEFF" + header + "\r\n");
+    const vals = new Array(nCols);
+    const BATCH = 1500;
+    let buf = "";
+    for (let i = 0; i < total; i++) {
+      readRowValues(refs[i], vals);
+      let line = "";
+      for (let c = 0; c < nCols; c++) line += (c ? "," : "") + csvCell(vals[c]);
+      buf += line + "\r\n";
+      if ((i + 1) % BATCH === 0 || i === total - 1) {
+        await sink.write(buf);
+        buf = "";
+        setExportProgress((i + 1) / total, `Writing CSV… ${fmtInt(i + 1)} / ${fmtInt(total)} rows`);
+        await tick();
+      }
+    }
+    return { rows: total };
+  }
+
+  async function exportJson(refs, sink) {
+    const nCols = engine.nCols();
+    const total = refs.length;
+    const head = "{\n \"app\": \"hub-pn-manager\",\n \"version\": 1,\n \"sheet\": " + JSON.stringify(engine.meta ? engine.meta.sheet : "all") +
+      ",\n \"exportedAt\": " + JSON.stringify(new Date().toISOString()) +
+      ",\n \"headers\": " + JSON.stringify(engine.cols.map((c) => c.header)) +
+      ",\n \"rows\": [\n";
+    await sink.write(head);
+    const vals = new Array(nCols);
+    const BATCH = 500;
+    let buf = "";
+    for (let i = 0; i < total; i++) {
+      readRowValues(refs[i], vals);
+      buf += (i ? ",\n" : "") + JSON.stringify(vals);
+      if ((i + 1) % BATCH === 0 || i === total - 1) {
+        await sink.write(buf);
+        buf = "";
+        setExportProgress((i + 1) / total, `Writing JSON… ${fmtInt(i + 1)} / ${fmtInt(total)} rows`);
+        await tick();
+      }
+    }
+    await sink.write("\n]\n}\n");
+    return { rows: total };
+  }
+
+  async function exportXlsx(refs, sink) {
+    if (typeof XLSX === "undefined") throw new Error("Excel library load nahi hui (vendor/xlsx.full.min.js).");
+    const nCols = engine.nCols();
+    const truncated = Math.max(0, refs.length - XLSX_ROW_LIMIT);
+    const useRefs = truncated ? refs.slice(0, XLSX_ROW_LIMIT) : refs;
+    const total = useRefs.length;
+    setExportProgress(0.03, `Excel sheet ban rahi hai… ${fmtInt(total)} rows`);
+    await tick();
+    const aoa = new Array(total + 1);
+    aoa[0] = engine.cols.map((c) => c.header);
+    const vals = new Array(nCols);
+    for (let i = 0; i < total; i++) {
+      readRowValues(useRefs[i], vals);
+      aoa[i + 1] = vals.slice();
+      if ((i + 1) % 3000 === 0) {
+        setExportProgress(0.05 + 0.55 * ((i + 1) / total), `Preparing rows… ${fmtInt(i + 1)} / ${fmtInt(total)}`);
+        await tick();
+      }
+    }
+    setExportProgress(0.65, "Building worksheet…");
+    await tick();
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "all");
+    setExportProgress(0.8, "Compressing .xlsx file…");
+    await tick();
+    const out = XLSX.write(wb, { bookType: "xlsx", type: "array", compression: true });
+    await tick();
+    setExportProgress(0.94, "Writing file…");
+    await sink.write(out);
+    return { rows: total, truncated };
+  }
+
+  function resetExportUi() {
+    exp.busy = false;
+    $("exportGoBtn").disabled = false;
+    $("exportCancel").disabled = false;
+    $("exportClose").disabled = false;
+  }
+
+  async function runExport(scope, format) {
+    if (exp.busy) return;
+    const refs = scope === "filtered" ? state.refs : engine.filterSorted({});
+    if (!refs.length) {
+      showExportMsg("Koi row export karne ke liye available nahi hai.", "warn");
+      return;
+    }
+    exp.busy = true;
+    $("exportGoBtn").disabled = true;
+    $("exportCancel").disabled = true;
+    $("exportClose").disabled = true;
+    $("exportProgressWrap").hidden = false;
+    setExportProgress(0, "Save location choose karein…");
+    showExportMsg("", "");
+    const stamp = dateStamp();
+    const suffix = scope === "filtered" ? "-filtered" : "";
+    const ext = format === "json" ? "json" : format === "xlsx" ? "xlsx" : "csv";
+    const filename = `hub-pn-all-${stamp}${suffix}.${ext}`;
+    // Picker must be triggered before any await in this click's call stack.
+    const target = await pickExportTarget(ext, filename);
+    if (target.mode === "cancel") {
+      resetExportUi();
+      setExportProgress(0, "Cancelled");
+      showExportMsg("Save dialog cancel ho gaya — koi file save nahi hui.", "warn");
+      return;
+    }
+    let sink = null;
+    try {
+      const opened = await openExportSink(target, EXPORT_MIME[ext] || EXPORT_MIME.csv);
+      sink = opened.sink;
+      const mode = opened.mode;
+      const outName = opened.filename || filename;
+      setExportProgress(0.01, mode === "file" ? `Saving: ${outName}…` : "Export shuru ho raha hai…");
+      await tick();
+      let r;
+      if (ext === "json") r = await exportJson(refs, sink);
+      else if (ext === "xlsx") r = await exportXlsx(refs, sink);
+      else r = await exportCsv(refs, sink);
+      const saved = await sink.finish();
+      setExportProgress(1, "Complete ✓");
+      if (mode === "file") {
+        if (ext === "json") {
+          showExportMsg(`JSON backup save ho gaya: ${outName} (${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}). Isay "Import & Update" se dobara import kar sakte hain.`, "ok");
+          toast("JSON export complete ✓");
+        } else if (ext === "xlsx") {
+          if (r.truncated > 0) {
+            const msg = `Excel me max 30,000 rows ki limit hai — pehli ${fmtInt(r.rows)} rows ${outName} me save hui, ${fmtInt(r.truncated)} rows chhoot gayi. Baqi data ke liye CSV export karein.`;
+            showExportMsg(msg, "warn");
+            toast("Excel export complete (first 30,000 rows) — baqi ke liye CSV use karein");
+          } else {
+            showExportMsg(`Excel file save ho gayi: ${outName} (${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}).`, "ok");
+            toast("Excel export complete ✓");
+          }
+        } else {
+          showExportMsg(`CSV file save ho gayi: ${outName} (${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}).`, "ok");
+          toast("CSV export complete ✓");
+        }
+      } else {
+        downloadBlob(saved.blob, filename);
+        if (ext === "json") {
+          showExportMsg(`JSON backup download ho gaya — ${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}. Isay "Import & Update" se dobara import kar sakte hain.`, "ok");
+          toast("JSON export complete ✓");
+        } else if (ext === "xlsx") {
+          if (r.truncated > 0) {
+            const msg = `Excel me max 30,000 rows ki limit hai — pehli ${fmtInt(r.rows)} rows export hui, ${fmtInt(r.truncated)} rows chhoot gayi. Baqi data ke liye CSV export karein.`;
+            showExportMsg(msg, "warn");
+            toast("Excel export complete (first 30,000 rows) — baqi ke liye CSV use karein");
+          } else {
+            showExportMsg(`Excel file download ho gayi — ${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}.`, "ok");
+            toast("Excel export complete ✓");
+          }
+        } else {
+          showExportMsg(`CSV download ho gayi — ${fmtInt(r.rows)} rows, ${fmtBytes(saved.bytes)}.`, "ok");
+          toast("CSV export complete ✓");
+        }
+      }
+    } catch (err) {
+      if (sink) await sink.abort();
+      console.error(err);
+      showExportMsg("Export fail ho gaya: " + (err && err.message ? err.message : String(err)), "err");
+    } finally {
+      resetExportUi();
+    }
+  }
+
+  /* ============================================================
+   * Tabs & event wiring
+   * ============================================================ */
+  function switchView(view) {
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
+    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
+    if (view === "dashboard" && window.HubDashboard) window.HubDashboard.show();
+    if (view === "lastactivity" && window.HubLastActivity) window.HubLastActivity.show();
+  }
+
+  function bindEvents() {
+    /* tabs */
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.addEventListener("click", () => switchView(tab.dataset.view));
+    });
+
+    /* search */
+    const onSearchInput = () => {
+      state.search = $("globalSearch").value;
+      $("searchClear").hidden = !state.search;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => applyFilters({ resetPage: true }), 320);
+    };
+    let searchTimer = null;
+    $("globalSearch").addEventListener("input", onSearchInput);
+    $("globalSearch").addEventListener("search", onSearchInput);
+    $("globalSearch").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        clearTimeout(searchTimer);
+        state.search = $("globalSearch").value;
+        applyFilters({ resetPage: true });
+      }
+    });
+    $("searchClear").addEventListener("click", () => {
+      clearTimeout(searchTimer);
+      state.search = "";
+      $("globalSearch").value = "";
+      $("searchClear").hidden = true;
+      applyFilters({ resetPage: true });
+      $("globalSearch").focus();
+    });
+
+    /* quick multi-select filters are wired by refreshQuickSelects() / buildQuickWidgets() */
+    $("clearFiltersBtn").addEventListener("click", clearAllFilters);
+
+    $("toggleColFiltersBtn").addEventListener("click", () => {
+      state.showColFilters = !state.showColFilters;
+      $("toggleColFiltersBtn").classList.toggle("btn-primary", state.showColFilters);
+      renderHead();
+    });
+
+    /* active filter chips */
+    $("activeFilters").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-chip]");
+      if (!btn) return;
+      const kind = btn.dataset.chip;
+      if (kind === "search") {
+        state.search = "";
+        $("globalSearch").value = "";
+        $("searchClear").hidden = true;
+      } else if (kind === "quick") {
+        const key = btn.dataset.key;
+        state.quick[key] = [];
+        const w = quickWidgets[key];
+        if (w) w.sync();
+      } else if (kind === "col") {
+        const c = Number(btn.dataset.key);
+        delete state.colFilters[c];
+        renderHead();
+      }
+      applyFilters({ resetPage: true });
+    });
+
+    /* column filters (delegated on thead) — header multi-select widgets are wired in initHeadFilterWidgets() */
+    $("dataThead").addEventListener("click", (e) => {
+      const t = e.target;
+      if (t.closest("tr.filter-row")) {
+        if (t.closest("#clrColFilters")) {
+          state.colFilters = {};
+          renderHead();
+          applyFilters({ resetPage: true });
+        }
+        return;
+      }
+      const th = t.closest("th[data-col]");
+      if (!th) return;
+      const c = Number(th.dataset.col);
+      if (state.sort && state.sort.c === c) {
+        state.sort = state.sort.dir === "asc" ? { c, dir: "desc" } : null;
+      } else {
+        state.sort = { c, dir: "asc" };
+      }
+      renderHead();
+      applyFilters({ resetPage: true });
+    });
+
+    /* table row actions + click any table value to view / edit the full row */
+    $("dataTbody").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-act]");
+      if (btn) {
+        const ref = Number(btn.dataset.ref);
+        if (btn.dataset.act === "edit") openRowModal(ref);
+        else if (btn.dataset.act === "del") handleDeleteRow(ref);
+        return;
+      }
+      if (e.target.closest("td.actions-td")) return;
+      const tr = e.target.closest("tr[data-ref]");
+      if (!tr) return;
+      const ref = Number(tr.dataset.ref);
+      if (!Number.isNaN(ref)) openRowModal(ref);
+    });
+
+    /* pagination */
+    $("pageSize").addEventListener("change", (e) => {
+      state.pageSize = Number(e.target.value) || 50;
+      state.page = 1;
+      renderBody();
+      $("tableWrap").scrollTop = 0;
+    });
+    const goPage = (p) => {
+      const total = state.refs.length;
+      const pages = Math.max(1, Math.ceil(total / state.pageSize));
+      p = Math.max(1, Math.min(pages, Number(p) || 1));
+      state.page = p;
+      renderBody();
+      const wrap = $("tableWrap");
+      if (wrap) wrap.scrollTop = 0;
+    };
+    $("firstPage").addEventListener("click", () => goPage(1));
+    $("prevPage").addEventListener("click", () => goPage(state.page - 1));
+    $("nextPage").addEventListener("click", () => goPage(state.page + 1));
+    $("lastPage").addEventListener("click", () => goPage(Math.max(1, Math.ceil(state.refs.length / state.pageSize))));
+    $("pageJump").addEventListener("change", (e) => goPage(e.target.value));
+    $("pageJump").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); goPage(e.target.value); }
+    });
+
+    /* columns modal */
+    $("columnsBtn").addEventListener("click", openColumnsModal);
+    $("columnsClose").addEventListener("click", () => closeModal($("columnsModal")));
+    $("columnsCancel").addEventListener("click", () => closeModal($("columnsModal")));
+    $("columnsApply").addEventListener("click", applyColumnsModal);
+    $("columnSearch").addEventListener("input", renderColumnsList);
+    $("columnsList").addEventListener("change", (e) => {
+      const cb = e.target.closest('input[type="checkbox"][data-c]');
+      if (!cb) return;
+      const c = Number(cb.dataset.c);
+      if (cb.checked) colModalSel.add(c); else colModalSel.delete(c);
+      $("columnsSelectedNote").textContent = `${colModalSel.size} of ${engine.nCols()} columns selected`;
+    });
+    $("colAllBtn").addEventListener("click", () => {
+      colModalSel = new Set(engine.cols.map((_, c) => c));
+      renderColumnsList();
+    });
+    $("colNoneBtn").addEventListener("click", () => {
+      colModalSel = new Set();
+      renderColumnsList();
+    });
+    $("colCoreBtn").addEventListener("click", () => {
+      colModalSel = new Set(CORE_COLS.filter((c) => c < engine.nCols()));
+      renderColumnsList();
+    });
+
+    /* row modal */
+    $("addRowBtn").addEventListener("click", () => openRowModal(null));
+    $("rowModalClose").addEventListener("click", closeRowModal);
+    $("rowModalCancel").addEventListener("click", closeRowModal);
+    $("rowForm").addEventListener("submit", saveRowForm);
+    $("rowFormGrid").addEventListener("input", (e) => {
+      const inp = e.target.closest("input[data-col]");
+      if (!inp) return;
+      const label = inp.closest("label");
+      if (!label) return;
+      if (rowBaseValues) {
+        const c = Number(inp.dataset.col);
+        label.classList.toggle("field-changed", inp.value !== rowBaseValues[c]);
+      }
+    });
+
+    /* import modal */
+    $("bulkAddBtn").addEventListener("click", () => openImportModal("bulk"));
+    $("bulkAddBtn2").addEventListener("click", () => openImportModal("bulk"));
+    $("importBtn").addEventListener("click", () => openImportModal("upsert"));
+    $("importBtn2").addEventListener("click", () => openImportModal("upsert"));
+    $("importClose").addEventListener("click", closeImportModal);
+    $("importCancel").addEventListener("click", closeImportModal);
+
+    const dz = $("importDropzone");
+    dz.addEventListener("click", (e) => {
+      if (imp.busy) return;
+      if (e.target.closest("#importChooseBtn")) return;
+      $("importFileInput").click();
+    });
+    $("importChooseBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!imp.busy) $("importFileInput").click();
+    });
+    $("importFileInput").addEventListener("change", () => {
+      const f = $("importFileInput").files && $("importFileInput").files[0];
+      if (f) handleImportFile(f);
+    });
+    dz.addEventListener("dragenter", (e) => { e.preventDefault(); e.stopPropagation(); dz.classList.add("dragover"); });
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); e.stopPropagation(); dz.classList.add("dragover"); });
+    dz.addEventListener("dragleave", (e) => {
+      e.preventDefault();
+      if (!dz.contains(e.relatedTarget)) dz.classList.remove("dragover");
+    });
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dz.classList.remove("dragover");
+      if (imp.busy) return;
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length) handleImportFile(files[0]);
+    });
+    window.addEventListener("dragover", (e) => { if (!isModalOpen($("importModal"))) return; e.preventDefault(); });
+    window.addEventListener("drop", (e) => {
+      if (!isModalOpen($("importModal"))) return;
+      if (!dz.contains(e.target)) e.preventDefault();
+    });
+
+    $("importHeader").addEventListener("change", () => {
+      if (!imp.rawRows || imp.busy) return;
+      try { rebuildImportTable(); }
+      catch (err) { showImportMsg("File process nahi hui: " + err.message, "err"); }
+    });
+    $("importAutoMapBtn").addEventListener("click", () => {
+      if (!imp.dataRows) return;
+      imp.mapping = imp.headerOn
+        ? autoMapHeaders(imp.headers, imp.width)
+        : Array.from({ length: imp.width }, (_, j) => (j < engine.nCols() ? j : -1));
+      renderImportMapping();
+      renderImportPreview();
+      updateImportGo();
+    });
+    $("importMapTable").addEventListener("change", (e) => {
+      const sel = e.target.closest("select[data-src]");
+      if (!sel) return;
+      const j = Number(sel.dataset.src);
+      imp.mapping[j] = Number(sel.value);
+      updateImportMapCount();
+      renderImportPreview();
+      updateImportGo();
+    });
+    $("importGoBtn").addEventListener("click", runImport);
+
+    /* export modal */
+    $("exportBtn").addEventListener("click", () => openExportModal({}));
+    $("exportBtn2").addEventListener("click", () => openExportModal({}));
+    $("exportCsvQuick").addEventListener("click", () => openExportModal({ scope: "all", format: "csv", autoRun: true }));
+    $("exportClose").addEventListener("click", closeExportModal);
+    $("exportCancel").addEventListener("click", closeExportModal);
+    $("exportGoBtn").addEventListener("click", () => {
+      const scopeEl = document.querySelector('input[name="exportScope"]:checked');
+      const fmtEl = document.querySelector('input[name="exportFormat"]:checked');
+      runExport(scopeEl ? scopeEl.value : "all", fmtEl ? fmtEl.value : "csv");
+    });
+
+    /* reset buttons */
+    $("resetBtn").addEventListener("click", resetAllLocal);
+    $("resetBtn2").addEventListener("click", resetAllLocal);
+
+    /* publish modal */
+    $("publishBtn").addEventListener("click", openPublishModal);
+    $("publishBtn2").addEventListener("click", openPublishModal);
+    $("publishClose").addEventListener("click", closePublishModal);
+    $("publishCancel").addEventListener("click", closePublishModal);
+    $("publishGoBtn").addEventListener("click", runPublish);
+  $("publishDownloadBtn").addEventListener("click", downloadLocalChangesFile);
+    for (const id of ["publishToken", "publishMessage"]) {
+      const el = $(id);
+      if (el) el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); runPublish(); }
+      });
+    }
+
+    /* backdrop clicks */
+    $("rowModal").addEventListener("click", (e) => { if (e.target === $("rowModal")) closeRowModal(); });
+    $("publishModal").addEventListener("click", (e) => { if (e.target === $("publishModal")) closePublishModal(); });
+    $("columnsModal").addEventListener("click", (e) => { if (e.target === $("columnsModal")) closeModal($("columnsModal")); });
+    $("importModal").addEventListener("click", (e) => { if (e.target === $("importModal")) closeImportModal(); });
+    $("exportModal").addEventListener("click", (e) => { if (e.target === $("exportModal")) closeExportModal(); });
+
+    /* escape key */
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (isModalOpen($("rowModal"))) closeRowModal();
+      else if (isModalOpen($("publishModal"))) closePublishModal();
+      else if (isModalOpen($("columnsModal"))) closeModal($("columnsModal"));
+      else if (isModalOpen($("importModal"))) closeImportModal();
+      else if (isModalOpen($("exportModal"))) closeExportModal();
+    });
+  }
+
+  /* ============================================================
+   * Boot
+   * ============================================================ */
+  function populateImportMatchCol() {
+    const sel = $("importMatchCol");
+    sel.innerHTML = engine.cols.map((col, i) =>
+      `<option value="${i}">${esc(colX(i))} · ${esc(col.header || "(blank)")} (#${i})</option>`
+    ).join("");
+    sel.value = String(IDX.cn >= 0 ? IDX.cn : 0);
+  }
+
+  async function boot() {
+    bindEvents();
+    const apiBase = ((window.HUBPN && window.HUBPN.apiBase) || "/api").replace(/\/+$/, "");
+    $("loaderBar").style.width = "3%";
+    $("loaderMsg").textContent = "Fetching dataset from the server (all.bin.gz, ~20.5 MB)…";
+    try {
+      await engine.load(apiBase + "/hub-pn/dataset", (frac, received, total) => {
+        const pct = Math.max(3, Math.round(frac * 45));
+        $("loaderBar").style.width = pct + "%";
+        if (frac >= 0.98) {
+          $("loaderMsg").textContent = "Decompressing 79 MB dataset in browser…";
+        } else {
+          $("loaderMsg").textContent = `Downloading dataset… ${(received / 1048576).toFixed(1)} MB` +
+            (total ? ` / ${(total / 1048576).toFixed(1)} MB` : "");
+        }
+      });
+    } catch (err) {
+      console.error(err);
+      $("loaderTitle").textContent = "Failed to load dataset";
+      $("loaderMsg").textContent = (err && err.message ? err.message : String(err)) +
+        " — Check karein ke Laravel API chal rahi hai aur aap signed in hain.";
+      const sp = document.querySelector("#loader .spinner");
+      if (sp) sp.style.display = "none";
+      const pr = document.querySelector("#loader .progress");
+      if (pr) pr.style.display = "none";
+      return;
+    }
+
+    $("loaderTitle").textContent = "Opening local changes…";
+    $("loaderMsg").textContent = "Reading IndexedDB…";
+    $("loaderBar").style.width = "46%";
+    await tick();
+    try {
+      await engine.initDB();
+      await engine.loadLocal();
+    } catch (err) {
+      console.warn("Local storage load failed, continuing with original data", err);
+    }
+
+    $("loaderTitle").textContent = "Syncing your working copy…";
+    $("loaderMsg").textContent = "Checking your saved changes on the server…";
+    $("loaderBar").style.width = "46.5%";
+    await tick();
+    try {
+      if (window.HubPublish && typeof window.HubPublish.saveState === "function") {
+        engine.remote = { saveState: (patch) => window.HubPublish.saveState(patch) };
+        await window.HubPublish.syncPersonalState(engine);
+      }
+    } catch (err) {
+      console.warn("Server working copy sync failed, using browser cache", err);
+    }
+
+    $("loaderTitle").textContent = "Loading shared published data…";
+    $("loaderMsg").textContent = "Checking the shared published overlay…";
+    $("loaderBar").style.width = "47%";
+    await tick();
+    try {
+      if (window.HubPublish) {
+        const patch = await window.HubPublish.fetchPublished();
+        if (patch) engine.applyPublishedPatch(patch);
+      }
+    } catch (err) {
+      console.warn("Published overlay load failed, continuing with base data", err);
+    }
+
+    $("loaderTitle").textContent = "Loading lookup sheets…";
+    $("loaderMsg").textContent = "Fetching Sheet3, Sheet2, arival, ATEMPT & external caches…";
+    $("loaderBar").style.width = "48%";
+    await tick();
+    try {
+      if (!window.HubFormulas) throw new Error("Formula engine (js/formulas.js) load nahi hua.");
+      const F = window.HubFormulas;
+      await F.load((done, total, meta) => {
+        const pct = 48 + Math.round((Math.max(0, done - 1) / Math.max(1, total)) * 20);
+        $("loaderBar").style.width = pct + "%";
+        $("loaderMsg").textContent = `Loading lookup sheet ${done}/${total}: ${meta.sheet} (${meta.file})…`;
+      });
+      $("loaderTitle").textContent = "Recalculating live formulas…";
+      $("loaderMsg").textContent = "NOW() ke sath 255,618 rows ke formulas calculate ho rahe hain…";
+      $("loaderBar").style.width = "70%";
+      await tick();
+      await engine.attachFormulas(F);
+    } catch (err) {
+      console.error(err);
+      $("loaderTitle").textContent = "Failed to load live formulas";
+      $("loaderMsg").textContent = (err && err.message ? err.message : String(err)) +
+        " — Check karein ke lookup sheets (manifest.json, Sheet3.json.gz, etc.) API se serve ho rahi hain.";
+      const sp = document.querySelector("#loader .spinner");
+      if (sp) sp.style.display = "none";
+      const pr = document.querySelector("#loader .progress");
+      if (pr) pr.style.display = "none";
+      return;
+    }
+
+    $("loaderBar").style.width = "96%";
+    await tick();
+
+    IDX.index = engine.colIndex.index;
+    IDX.cn = engine.colIndex.cn;
+    IDX.newCn = engine.colIndex.newCn;
+    IDX.origin = engine.colIndex.origin;
+    IDX.destination = engine.colIndex.destination;
+    IDX.status = engine.colIndex.status;
+    IDX.pickMonth = engine.colIndex.pickMonth;
+    IDX.year = engine.colIndex.year;
+    IDX.type = engine.colIndex.type;
+    IDX.amount = engine.colIndex.amount;
+
+    state.visibleCols = loadVisibleCols();
+    $("columnsCount").textContent = String(state.visibleCols.length);
+
+    refreshQuickSelects();
+    populateImportMatchCol();
+    renderMeta();
+    renderHead();
+    applyFilters({ resetPage: true });
+
+    $("loaderBar").style.width = "100%";
+    $("loader").hidden = true;
+    $("appContent").hidden = false;
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
