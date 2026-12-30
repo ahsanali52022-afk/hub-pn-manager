@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\HubPn\DatasetController;
+use App\Http\Controllers\HubPn\IpSummaryController;
 use App\Http\Controllers\HubPn\PublishedController;
 use App\Http\Controllers\HubPn\SettingsController;
 use App\Http\Controllers\HubPn\StateController;
@@ -26,11 +27,15 @@ Route::middleware('auth:sanctum')->group(function (): void {
         Route::put('state', [StateController::class, 'update']);
         Route::delete('state', [StateController::class, 'destroy']);
 
+        Route::get('ip-summary', [IpSummaryController::class, 'show']);
+        Route::post('ip-summary/fetch', [IpSummaryController::class, 'fetch'])->middleware('throttle:10,1');
+
         Route::middleware('admin')->group(function (): void {
             Route::get('settings', [SettingsController::class, 'show']);
             Route::put('settings', [SettingsController::class, 'update']);
             Route::post('settings/test', [SettingsController::class, 'testConnection'])->middleware('throttle:10,1');
             Route::post('settings/test-ecom', [SettingsController::class, 'testEcomConnection'])->middleware('throttle:10,1');
+            Route::post('settings/test-lfs', [SettingsController::class, 'testLfsConnection'])->middleware('throttle:10,1');
         });
     });
 });

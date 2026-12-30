@@ -2,14 +2,18 @@
 
 namespace App\Services\HubPn;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Throwable;
 
 /**
- * Minimal Leopards ECOM Admin portal client. Currently supports the login
- * handshake so the Settings page can verify the ECOM username/password.
- * Future sync jobs can call login() and reuse the same configuration.
+ * Minimal Leopards ECOM Admin portal client.
+ *
+ * Signs in with the credentials saved in the Hub PN ECOM login slot (falls
+ * back to the hub .env values) and caches the bearer token. Used by the
+ * Settings "Test ECOM connection" button and the Hub Pending IP Summary
+ * report fetcher.
  */
 class EcomPortal
 {
@@ -17,7 +21,50 @@ class EcomPortal
     {
     }
 
+    /**
+     * Verify the saved ECOM credentials with a fresh login.
+     */
     public function login(): void
+    {
+        $this->fetchToken();
+    }
+
+    /**
+     * Return a cached bearer token, signing in again when needed.
+     */
+    public function token(bool $forceRefresh = false): string
+    {
+        $key = $this->tokenCacheKey();
+
+        if (! $forceRefresh) {
+            $cached = Cache::get($key);
+
+            if (is_string($cached) && $cached !== '') {
+                return $cached;
+            }
+        }
+
+        $token = $this->fetchToken();
+        Cache::put($key, $token, now()->addMinutes(35));
+
+        return $token;
+    }
+
+    public function forgetToken(): void
+    {
+        Cache::forget($this->tokenCacheKey());
+    }
+
+    private function tokenCacheKey(): string
+    {
+        $config = $this->settings->ecomConfig();
+
+        return 'hubpn.ecom.token.'.sha1(
+            ((string) ($config['base_url'] ?? '')).'|'.((string) ($config['username'] ?? '')).'|'.((string) ($config['password'] ?? ''))
+        );
+    }
+
+    private function fetchToken(): string
     {
         $config = $this->settings->ecomConfig();
         $username = trim((string) ($config['username'] ?? ''));
@@ -33,11 +80,7 @@ class EcomPortal
             throw new RuntimeException('ECOM portal URL is not configured.');
         }
 
-        $verifyTls = (bool) ($config['verify_tls'] ?? true);
-        $caBundle = $config['ca_bundle'] ?? null;
-        $verify = $verifyTls
-            ? (($caBundle !== null && is_file((string) $caBundle)) ? (string) $caBundle : true)
-            : false;
+        $verify = $this->verifyOption($config);
         $timeout = (int) ($config['timeout'] ?? 30);
 
         try {
@@ -62,11 +105,21 @@ class EcomPortal
             throw new RuntimeException('Leopards ECOM portal request failed: '.$exception->getMessage(), 0, $exception);
         }
 
-        if (! $response->successful()) {
-            throw new RuntimeException('Leopards ECOM portal returned HTTP '.$response->status().'.');
+        $payload = null;
+
+        try {
+            $payload = $response->json();
+        } catch (Throwable) {
+            $payload = null;
         }
 
-        $payload = $response->json();
+        if (! $response->successful()) {
+            $message = is_array($payload) ? trim((string) ($payload['message'] ?? '')) : '';
+
+            throw new RuntimeException(
+                'Leopards ECOM portal returned HTTP '.$response->status().'.'.($message !== '' ? ' '.$message : '')
+            );
+        }
 
         if (! is_array($payload) || (int) ($payload['status'] ?? 0) !== 1 || blank($payload['token'] ?? null)) {
             $message = is_array($payload) ? trim((string) ($payload['message'] ?? '')) : '';
@@ -77,5 +130,23 @@ class EcomPortal
                     : 'Leopards ECOM login failed. Please check the ECOM username and password on the Settings page.'
             );
         }
+
+        return (string) $payload['token'];
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     */
+    public function verifyOption(array $config): bool|string
+    {
+        $verifyTls = (bool) ($config['verify_tls'] ?? true);
+
+        if (! $verifyTls) {
+            return false;
+        }
+
+        $caBundle = $config['ca_bundle'] ?? null;
+
+        return is_string($caBundle) && $caBundle !== '' && is_file($caBundle) ? $caBundle : true;
     }
 }

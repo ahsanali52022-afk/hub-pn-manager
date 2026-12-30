@@ -27,6 +27,10 @@ final class SettingsService
 
     private const KEY_ECOM_PASSWORD = 'hubpn_ecom_password';
 
+    private const KEY_LFS_USERNAME = 'hubpn_lfs_username';
+
+    private const KEY_LFS_PASSWORD = 'hubpn_lfs_password';
+
     /** @var array<string, string|null>|null */
     private ?array $cache = null;
 
@@ -44,6 +48,7 @@ final class SettingsService
     {
         $portal = $this->portalConfig();
         $ecom = $this->ecomConfig();
+        $lfs = $this->lfsConfig();
 
         return [
             'portal_url' => $portal['base_url'],
@@ -52,6 +57,8 @@ final class SettingsService
             'ecom_url' => $ecom['base_url'],
             'ecom_username' => $ecom['username'],
             'ecom_password_set' => filled($ecom['password']),
+            'lfs_username' => $lfs['username'],
+            'lfs_password_set' => filled($lfs['password']),
             'updated_at' => $this->updatedAt(),
         ];
     }
@@ -108,7 +115,24 @@ final class SettingsService
     }
 
     /**
-     * @param  array{portal_url?: string, portal_username?: string, portal_password?: string|null, ecom_url?: string|null, ecom_username?: string|null, ecom_password?: string|null}  $values
+     * Dedicated LFS 2.0 portal login. It signs in to the Leopards ERP portal
+     * URL (same handshake as portalConfig) with its own username/password.
+     *
+     * @return array{base_url: string, username: string, password: string}
+     */
+    public function lfsConfig(): array
+    {
+        $password = $this->decryptedValue(self::KEY_LFS_PASSWORD);
+
+        return [
+            'base_url' => $this->portalConfig()['base_url'],
+            'username' => (string) $this->value(self::KEY_LFS_USERNAME, config('leopards.lfs.username', '') ?: ''),
+            'password' => filled($password) ? $password : (string) (config('leopards.lfs.password') ?? ''),
+        ];
+    }
+
+    /**
+     * @param  array{portal_url?: string, portal_username?: string, portal_password?: string|null, ecom_url?: string|null, ecom_username?: string|null, ecom_password?: string|null, lfs_username?: string|null, lfs_password?: string|null}  $values
      */
     public function update(array $values): void
     {
@@ -144,6 +168,16 @@ final class SettingsService
             $this->put(self::KEY_ECOM_PASSWORD, 'enc:'.Crypt::encryptString($ecomPassword));
         }
 
+        if (array_key_exists('lfs_username', $values) && is_string($values['lfs_username']) && trim($values['lfs_username']) !== '') {
+            $this->put(self::KEY_LFS_USERNAME, trim($values['lfs_username']));
+        }
+
+        $lfsPassword = $values['lfs_password'] ?? null;
+
+        if (is_string($lfsPassword) && $lfsPassword !== '') {
+            $this->put(self::KEY_LFS_PASSWORD, 'enc:'.Crypt::encryptString($lfsPassword));
+        }
+
         $this->cache = null;
     }
 
@@ -169,6 +203,8 @@ final class SettingsService
                 self::KEY_ECOM_URL,
                 self::KEY_ECOM_USERNAME,
                 self::KEY_ECOM_PASSWORD,
+                self::KEY_LFS_USERNAME,
+                self::KEY_LFS_PASSWORD,
             ])
             ->orderByDesc('updated_at')
             ->first();
@@ -210,6 +246,8 @@ final class SettingsService
                     self::KEY_ECOM_URL,
                     self::KEY_ECOM_USERNAME,
                     self::KEY_ECOM_PASSWORD,
+                    self::KEY_LFS_USERNAME,
+                    self::KEY_LFS_PASSWORD,
                 ])
                 ->pluck('value', 'key')
                 ->all();

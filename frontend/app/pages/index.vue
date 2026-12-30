@@ -11,13 +11,14 @@ const baseURL = String(config.app.baseURL || '/')
 
 const portalScripts = [
   `${baseURL}portal/vendor/xlsx.full.min.js`,
-  `${baseURL}portal/js/engine.js?v=3`,
-  `${baseURL}portal/js/formulas.js?v=3`,
-  `${baseURL}portal/js/last_activity.js?v=3`,
-  `${baseURL}portal/js/multiselect.js?v=3`,
-  `${baseURL}portal/js/publish.js?v=3`,
-  `${baseURL}portal/js/app.js?v=3`,
-  `${baseURL}portal/js/dashboard.js?v=3`,
+  `${baseURL}portal/js/engine.js?v=4`,
+  `${baseURL}portal/js/formulas.js?v=4`,
+  `${baseURL}portal/js/last_activity.js?v=4`,
+  `${baseURL}portal/js/multiselect.js?v=4`,
+  `${baseURL}portal/js/publish.js?v=4`,
+  `${baseURL}portal/js/ip_summary.js?v=1`,
+  `${baseURL}portal/js/app.js?v=4`,
+  `${baseURL}portal/js/dashboard.js?v=4`,
 ]
 
 function loadScript(src: string): Promise<void> {
@@ -80,12 +81,13 @@ onMounted(async () => {
         <button class="tab active" data-view="table">Table</button>
         <button class="tab" data-view="dashboard">Dashboard</button>
         <button class="tab" data-view="lastactivity">Last Activity</button>
+        <button class="tab" data-view="ipsummary">IP Summary</button>
         <button class="tab" data-view="data">Import / Export</button>
         <button class="tab" data-view="help">Help</button>
       </nav>
       <div class="topbar-actions">
         <span class="topbar-user" :title="auth.user.value?.email || ''">{{ auth.user.value?.name || 'Member' }}<em v-if="auth.isAdmin.value"> · Admin</em></span>
-        <a class="topbar-link" :href="baseURL + 'settings/'" title="Leopards portal username and password">⚙ Settings</a>
+        <a class="topbar-link" :href="baseURL + 'settings/'" title="Leopards ERP, ECOM & LFS portal logins">⚙ Settings</a>
         <button class="topbar-link" type="button" @click="signOut">Sign out</button>
       </div>
     </div>
@@ -555,6 +557,84 @@ onMounted(async () => {
           </div>
           <p class="muted" id="lastActivityNote" style="margin-top:10px;font-size:12px;">
             Count of cn · Row Labels = Column BB main station · Column Labels = Column AI l.a rang (4 Days se 15 Days Plus + #N/A; 0–3 days excluded) · status CL (closed) excluded · kisi bhi value / station / Grand Total par click karein us ke underlying live rows dekhne ke liye (paging, CSV download, inline edit).
+          </p>
+        </article>
+      </section>
+
+      <!-- ================= IP SUMMARY (MULTAN / MUX) VIEW ================= -->
+      <section class="view" id="view-ipsummary">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Hub Pending — IP Summary (Multan / MUX Zone)</h2>
+              <p class="muted">
+                Leopards ECOM Admin
+                <a href="https://ecomadmin.leopardscourier.com/hub_pending/ip_summary" target="_blank" rel="noopener">Hub Pending → IP Summary</a>
+                report ka fresh export (region <strong>CENTRAL</strong>, zone <strong>MUX</strong>, current year, saare statuses) download kar ke database me save karta hai.
+                ECOM login <a :href="baseURL + 'settings/'">Settings</a> me save karein.
+              </p>
+              <p class="muted" id="ipSummaryMeta">Loading saved report…</p>
+            </div>
+            <div class="card-actions">
+              <button class="btn btn-primary" id="ipSummaryFetchBtn" type="button">⟳ Get fresh Multan report</button>
+              <button class="btn btn-sm" id="ipSummaryRefreshBtn" type="button">↻ Refresh</button>
+              <a class="btn btn-sm" :href="baseURL + 'settings/'" title="Leopards ERP, ECOM & LFS portal logins">⚙ ECOM &amp; LFS settings</a>
+            </div>
+          </div>
+
+          <div class="ip-msg" id="ipSummaryMsg" hidden></div>
+          <div class="ip-status-row" id="ipSummaryStatus"></div>
+          <div class="ip-kpis" id="ipSummaryKpis"></div>
+
+          <div class="ip-summary-grid">
+            <article class="card dash-card">
+              <div class="card-head">
+                <div>
+                  <h2>Final Status Breakdown</h2>
+                  <p class="muted">Saved report rows grouped by <code>Final_Status</code></p>
+                </div>
+              </div>
+              <div class="table-wrap dash-table-wrap">
+                <table class="data-table simple">
+                  <thead>
+                    <tr>
+                      <th>Final Status</th>
+                      <th class="num">CNs</th>
+                      <th class="num">COD Amount (Rs)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ipSummaryStatusBody">
+                    <tr><td colspan="3" class="muted" style="text-align:center;padding:18px">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="card dash-card">
+              <div class="card-head">
+                <div>
+                  <h2>Top Cities</h2>
+                  <p class="muted">Saved report rows grouped by <code>Current_City</code></p>
+                </div>
+              </div>
+              <div class="table-wrap dash-table-wrap">
+                <table class="data-table simple">
+                  <thead>
+                    <tr>
+                      <th>City</th>
+                      <th class="num">CNs</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ipSummaryCityBody">
+                    <tr><td colspan="2" class="muted" style="text-align:center;padding:18px">Loading…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+
+          <p class="muted" style="margin-top:12px;font-size:12px;">
+            Fresh report ECOM portal par generate hoti hai (2–5 minute). Button dabane ke baad page khula rakhein — status khud “Saved” ho jayega aur summary database se update ho jayegi.
           </p>
         </article>
       </section>

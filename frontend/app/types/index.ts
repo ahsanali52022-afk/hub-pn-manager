@@ -23,5 +23,7 @@ export interface PortalSettings {
   ecom_url: string
   ecom_username: string
   ecom_password_set: boolean
+  lfs_username: string
+  lfs_password_set: boolean
   updated_at?: string | null
 }

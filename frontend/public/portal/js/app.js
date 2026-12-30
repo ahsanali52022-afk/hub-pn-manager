@@ -1938,6 +1938,7 @@
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
     if (view === "dashboard" && window.HubDashboard) window.HubDashboard.show();
     if (view === "lastactivity" && window.HubLastActivity) window.HubLastActivity.show();
+    if (view === "ipsummary" && window.HubIpSummary) window.HubIpSummary.show();
   }
 
   function bindEvents() {

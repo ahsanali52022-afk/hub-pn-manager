@@ -33,12 +33,16 @@ It is also the **14th workspace card** on the Logistic Bhubtian Operations Hub
 - **Publish (shared updates)** — merges the member's working copy into the shared **published overlay** stored in the database (`POST /api/hub-pn/publish`). Everyone sees published rows/edits/deletes; published additions are read-only and survive Reset. No GitHub token needed any more.
 - **Full Data Dashboard** — KPI cards, status donut, monthly trend, Top origins / destinations / brands / couriers, ageing buckets, status details, fill rates, **INPROCESS COD DATA** pivot; every value is clickable for drill-down with paging, CSV download and inline `clarence` / `Remark a` / `clarence end` editing.
 - **Last Activity tab** — `SHIPMENTS NOT LIVE OVER THEN 03 DAYS` pivot live from the database (search, CSV export, drill-down).
-- **Settings (administrators only)** — **Leopards ERP and Leopards ECOM portal logins** (`/hub-pn/settings`):
-  - **Leopards portal login** (ERP, default `https://leopardsweb.com/leop/`) and a separate **Leopards ECOM portal login** slot (ECOM Admin, default `https://ecomadmin.leopardscourier.com/`), each with its own URL, Username and Password.
-  - Both passwords are **encrypted at rest** (`enc:` + Laravel `Crypt`, application key) and never returned to the browser — only a `password saved` badge.
+- **Settings (administrators only)** — **Leopards ERP, ECOM and LFS portal logins** (`/hub-pn/settings`):
+  - **Leopards portal login** (ERP, default `https://leopardsweb.com/leop/`) and separate **Leopards ECOM portal login** (ECOM Admin, default `https://ecomadmin.leopardscourier.com/`) and **LFS 2.0 portal login** slots, each with its own Username and Password.
+  - All passwords are **encrypted at rest** (`enc:` + Laravel `Crypt`, application key) and never returned to the browser — only a `password saved` badge.
   - Leaving a password blank when saving keeps the previously saved one for that slot.
-  - **Test connection** signs in to the Leopards ERP portal; **Test ECOM connection** signs in to the Leopards ECOM Admin portal (`POST /api/hub-pn/settings/test-ecom`).
+  - **Test connection** signs in to the Leopards ERP portal; **Test ECOM connection** signs in to the Leopards ECOM Admin portal (`POST /api/hub-pn/settings/test-ecom`); **Test LFS connection** signs in to the Leopards portal with the LFS user (`POST /api/hub-pn/settings/test-lfs`).
   - Account password change is also available on the same page.
+- **IP Summary (Multan / MUX zone)** — new **IP Summary** tab in the portal:
+  - **Get fresh Multan report** queues a backend job that signs in to the Leopards ECOM Admin portal with the saved ECOM login and downloads `ecomadmin.leopardscourier.com/hub_pending/ip_summary` (export for region `CENTRAL`, zone `MUX`, current year, all statuses).
+  - The CSV rows (all 74 columns) are stored in `hub_pn_ip_summary_rows` (headers in `hub_pn_ip_summary_imports`) and the latest saved report drives KPI cards plus **Final Status** and **Top Cities** breakdowns in the tab.
+  - Fetching runs on the Laravel queue (`FetchHubPnIpSummary`, timeout 30 min) because the ECOM export takes a few minutes; the tab polls the import status until it completes or fails.
 
 ---
 
@@ -58,13 +62,15 @@ Laravel API (/api)
   ├─ GET    /hub-pn/sheets/{file}        manifest.json + lookup sheets (*.json.gz)
   ├─ GET    /hub-pn/published            shared published overlay
   ├─ POST   /hub-pn/publish              merge caller working copy → shared overlay
+  ├─ GET    /hub-pn/ip-summary           latest Multan ECOM IP Summary report
+  ├─ POST   /hub-pn/ip-summary/fetch     queue fresh Multan IP Summary export fetch
   ├─ GET    /hub-pn/state                caller personal working copy
   ├─ PUT    /hub-pn/state                save personal working copy
   ├─ DELETE /hub-pn/state                clear personal working copy
-  └─ GET/PUT /hub-pn/settings, POST /hub-pn/settings/test, /settings/test-ecom   (admin only)
+  └─ GET/PUT /hub-pn/settings, POST /hub-pn/settings/test, /test-ecom, /test-lfs   (admin only)
         │
         ▼
-SQLite / MySQL: users, settings, hub_pn_states, hub_pn_state_chunks, hub_pn_published, hub_pn_published_chunks, hub_pn_publishes
+SQLite / MySQL: users, settings, hub_pn_states, hub_pn_state_chunks, hub_pn_published, hub_pn_published_chunks, hub_pn_publishes, hub_pn_ip_summary_imports, hub_pn_ip_summary_rows
 ```
 
 - **Working copy** (`hub_pn_states`, one row per member): `{ version, baseRows, edits: { "<baseRow>": { "<col>": value } }, deleted: number[] }`; its `added` rows live in `hub_pn_state_chunks` (200 rows per chunk).
@@ -179,6 +185,9 @@ All `/api/hub-pn/*` and `/api/auth/*` (except login) routes require
 | PUT | `/api/hub-pn/settings` | admin: ERP `{ portal_url, portal_username, portal_password? }` and/or ECOM `{ ecom_url, ecom_username, ecom_password? }` |
 | POST | `/api/hub-pn/settings/test` | admin: sign in to the Leopards ERP portal with saved creds |
 | POST | `/api/hub-pn/settings/test-ecom` | admin: sign in to the Leopards ECOM portal with saved creds |
+| POST | `/api/hub-pn/settings/test-lfs` | admin: sign in to the Leopards portal with the LFS user |
+| GET | `/api/hub-pn/ip-summary` | latest Multan IP Summary import + saved summary statistics |
+| POST | `/api/hub-pn/ip-summary/fetch` | queue a fresh Multan (MUX) IP Summary export fetch (uses ECOM login) |
 
 ---
 

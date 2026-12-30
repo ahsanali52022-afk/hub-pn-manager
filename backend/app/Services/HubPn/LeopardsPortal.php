@@ -51,6 +51,20 @@ class LeopardsPortal
         ]);
     }
 
+    /**
+     * A client using the same portal URL but another set of credentials (for
+     * example the dedicated LFS 2.0 portal user).
+     */
+    public function withCredentials(string $username, string $password): self
+    {
+        $clone = clone $this;
+        $clone->config['username'] = $username;
+        $clone->config['password'] = $password;
+        $clone->loggedIn = false;
+
+        return $clone;
+    }
+
     public function login(): void
     {
         if ($this->loggedIn) {

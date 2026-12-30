@@ -38,6 +38,18 @@ const ecomForm = reactive({
   ecom_username: '',
 })
 
+const lfsPassword = ref('')
+const lfsPasswordSet = ref(false)
+const lfsSaving = ref(false)
+const lfsTesting = ref(false)
+const lfsError = ref('')
+const lfsMessage = ref('')
+const lfsMessageKind = ref<'ok' | 'err' | 'info'>('info')
+
+const lfsForm = reactive({
+  lfs_username: '',
+})
+
 const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
@@ -52,6 +64,8 @@ function applySettings(settings: PortalSettings) {
   ecomForm.ecom_url = settings.ecom_url || 'https://ecomadmin.leopardscourier.com/'
   ecomForm.ecom_username = settings.ecom_username || ''
   ecomPasswordSet.value = Boolean(settings.ecom_password_set)
+  lfsForm.lfs_username = settings.lfs_username || ''
+  lfsPasswordSet.value = Boolean(settings.lfs_password_set)
 }
 
 async function loadSettings() {
@@ -176,6 +190,54 @@ async function testEcomConnection() {
   }
 }
 
+async function saveLfsSettings() {
+  lfsError.value = ''
+  lfsMessage.value = ''
+
+  if (!lfsForm.lfs_username.trim()) {
+    lfsError.value = 'Enter the LFS 2.0 portal username.'
+    return
+  }
+
+  lfsSaving.value = true
+
+  try {
+    const response = await apiFetch<{ message: string, settings: PortalSettings }>('/hub-pn/settings', {
+      method: 'PUT',
+      body: {
+        lfs_username: lfsForm.lfs_username.trim(),
+        lfs_password: lfsPassword.value.trim() || null,
+      },
+    })
+
+    applySettings(response.settings)
+    lfsPassword.value = ''
+    toast.success('LFS settings saved', 'The LFS 2.0 portal login is stored encrypted on the server.')
+  } catch (err) {
+    lfsError.value = apiErrorMessage(err)
+  } finally {
+    lfsSaving.value = false
+  }
+}
+
+async function testLfsConnection() {
+  lfsError.value = ''
+  lfsMessage.value = ''
+  lfsTesting.value = true
+
+  try {
+    const response = await apiFetch<{ message: string }>('/hub-pn/settings/test-lfs', { method: 'POST' })
+    lfsMessageKind.value = 'ok'
+    lfsMessage.value = response.message || 'Connected to the Leopards portal with the LFS login successfully.'
+    toast.success('LFS portal connected', lfsMessage.value)
+  } catch (err) {
+    lfsMessageKind.value = 'err'
+    lfsMessage.value = apiErrorMessage(err)
+  } finally {
+    lfsTesting.value = false
+  }
+}
+
 async function changePassword() {
   passwordError.value = ''
   passwordMessage.value = ''
@@ -231,7 +293,7 @@ onMounted(loadSettings)
         <a class="settings-back" :href="baseURL">← All Sheet portal</a>
         <div class="settings-title">
           <h1>Settings</h1>
-          <p>Leopards portal &amp; ECOM portal logins</p>
+          <p>Leopards ERP, ECOM &amp; LFS portal logins</p>
         </div>
         <div class="settings-account">
           <span>{{ auth.user.value?.email }}</span>
@@ -408,6 +470,68 @@ onMounted(loadSettings)
             </form>
           </section>
 
+          <section class="settings-card">
+            <div class="settings-card-head">
+              <div>
+                <h2>LFS 2.0 portal login</h2>
+                <p>
+                  Optional dedicated Leopards portal user for LFS 2.0 reports and syncs. It signs in to the
+                  Leopards portal URL configured in the Leopards portal login above. The password is stored
+                  encrypted and is never sent back to the browser.
+                </p>
+              </div>
+              <span class="settings-badge" :class="{ 'settings-badge--muted': !lfsPasswordSet }">
+                {{ lfsPasswordSet ? 'Password saved' : 'Password not set' }}
+              </span>
+            </div>
+
+            <form class="settings-form" autocomplete="off" @submit.prevent="saveLfsSettings">
+              <label class="settings-field">
+                <span>LFS username (email)</span>
+                <input
+                  v-model="lfsForm.lfs_username"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="e.g. ashir.riaz or name@leopardscourier.com"
+                  required
+                />
+                <small>The dedicated LFS 2.0 portal user email / username.</small>
+              </label>
+
+              <label class="settings-field">
+                <span>
+                  Password
+                  <span v-if="lfsPasswordSet" class="settings-badge">Saved ✓</span>
+                </span>
+                <input
+                  v-model="lfsPassword"
+                  type="password"
+                  autocomplete="new-password"
+                  spellcheck="false"
+                  :placeholder="lfsPasswordSet ? '•••••••• (leave blank to keep the saved password)' : 'Enter the LFS portal password'"
+                />
+                <small>
+                  {{ lfsPasswordSet
+                    ? 'A password is already saved. Leave this blank to keep it, or type a new one to replace it.'
+                    : 'No password saved yet. Enter the LFS portal password to save it.' }}
+                </small>
+              </label>
+
+              <div v-if="lfsError" class="settings-msg settings-msg--err" role="alert">{{ lfsError }}</div>
+              <div v-if="lfsMessage" class="settings-msg" :class="`settings-msg--${lfsMessageKind}`">{{ lfsMessage }}</div>
+
+              <div class="settings-actions">
+                <button type="submit" class="settings-btn settings-btn--primary" :disabled="lfsSaving">
+                  {{ lfsSaving ? 'Saving…' : 'Save LFS settings' }}
+                </button>
+                <button type="button" class="settings-btn" :disabled="lfsTesting || !lfsPasswordSet || !lfsForm.lfs_username" @click="testLfsConnection">
+                  {{ lfsTesting ? 'Connecting…' : 'Test LFS connection' }}
+                </button>
+              </div>
+            </form>
+          </section>
+
           <div class="settings-grid2">
             <section class="settings-card">
               <div class="settings-card-head">
@@ -450,11 +574,12 @@ onMounted(loadSettings)
                 </div>
               </div>
               <ul class="settings-list">
-                <li>The Leopards ERP login and the Leopards ECOM login are saved in separate slots on the Laravel backend (passwords encrypted at rest with the application key).</li>
-                <li><strong>Test connection</strong> signs in to the Leopards ERP portal with the saved ERP credentials; <strong>Test ECOM connection</strong> signs in to the Leopards ECOM Admin portal with the saved ECOM credentials.</li>
+                <li>The Leopards ERP, Leopards ECOM and LFS 2.0 logins are saved in separate slots on the Laravel backend (passwords encrypted at rest with the application key).</li>
+                <li><strong>Test connection</strong> signs in to the Leopards ERP portal with the saved ERP credentials; <strong>Test ECOM connection</strong> signs in to the Leopards ECOM Admin portal with the ECOM credentials; <strong>Test LFS connection</strong> signs in to the Leopards portal with the LFS user.</li>
+                <li>The ECOM login is used by the <strong>IP Summary</strong> tab to fetch the fresh Multan (MUX) zone report into the database.</li>
                 <li>If a password is left blank while saving, the previously saved password stays unchanged.</li>
                 <li>Only administrators can open this Settings page. Members with portal access never see the passwords.</li>
-                <li>Keep both logins up to date — future syncs from the Leopards ERP or ECOM portals will use these saved values.</li>
+                <li>Keep all logins up to date — future syncs from the Leopards ERP, ECOM or LFS portals will use these saved values.</li>
               </ul>
             </section>
           </div>

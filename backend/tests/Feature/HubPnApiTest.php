@@ -392,7 +392,9 @@ class HubPnApiTest extends TestCase
             ->assertJsonPath('portal_password_set', false)
             ->assertJsonPath('ecom_url', 'https://ecomadmin.leopardscourier.com')
             ->assertJsonPath('ecom_username', '')
-            ->assertJsonPath('ecom_password_set', false);
+            ->assertJsonPath('ecom_password_set', false)
+            ->assertJsonPath('lfs_username', '')
+            ->assertJsonPath('lfs_password_set', false);
 
         $this->putJson('/api/hub-pn/settings', [
             'portal_url' => 'https://leopardsweb.com/leop',
@@ -449,6 +451,30 @@ class HubPnApiTest extends TestCase
         $this->assertSame('ecom-secret', $ecomConfig['password']);
         $this->assertSame('ecom-user', $ecomConfig['username']);
         $this->assertSame('https://ecomadmin.leopardscourier.com/', $ecomConfig['base_url']);
+
+        // The dedicated LFS portal login is a third, separate slot.
+        $this->putJson('/api/hub-pn/settings', [
+            'lfs_username' => 'lfs-user',
+            'lfs_password' => 'lfs-secret',
+        ])->assertOk()
+            ->assertJsonPath('settings.lfs_username', 'lfs-user')
+            ->assertJsonPath('settings.lfs_password_set', true)
+            ->assertJsonPath('settings.portal_username', 'mux@leopardscourier.com')
+            ->assertJsonPath('settings.ecom_username', 'ecom-user');
+
+        $storedLfs = Setting::query()->where('key', 'hubpn_lfs_password')->value('value');
+        $this->assertStringStartsWith('enc:', (string) $storedLfs);
+        $this->assertStringNotContainsString('lfs-secret', (string) $storedLfs);
+
+        $lfsConfig = app(SettingsService::class)->lfsConfig();
+        $this->assertSame('lfs-user', $lfsConfig['username']);
+        $this->assertSame('lfs-secret', $lfsConfig['password']);
+
+        // Leaving the LFS password blank keeps the saved one.
+        $this->putJson('/api/hub-pn/settings', [
+            'lfs_username' => 'lfs-user',
+            'lfs_password' => '',
+        ])->assertOk()->assertJsonPath('settings.lfs_password_set', true);
     }
 
     public function test_settings_connection_test_reports_success_and_failure(): void
@@ -486,5 +512,28 @@ class HubPnApiTest extends TestCase
         $this->postJson('/api/hub-pn/settings/test-ecom')
             ->assertStatus(422)
             ->assertJsonPath('message', 'ECOM login failed');
+
+        $this->putJson('/api/hub-pn/settings', [
+            'lfs_username' => 'lfs-user',
+            'lfs_password' => 'lfs-secret',
+        ])->assertOk();
+
+        $fakeLfs = Mockery::mock(LeopardsPortal::class);
+        $fakeLfs->shouldReceive('withCredentials')->once()->with('lfs-user', 'lfs-secret')->andReturnSelf();
+        $fakeLfs->shouldReceive('login')->once()->andReturnNull();
+        $this->app->instance(LeopardsPortal::class, $fakeLfs);
+
+        $this->postJson('/api/hub-pn/settings/test-lfs')
+            ->assertOk()
+            ->assertJsonPath('message', 'Connected to the Leopards portal with the LFS login successfully.');
+
+        $failingLfs = Mockery::mock(LeopardsPortal::class);
+        $failingLfs->shouldReceive('withCredentials')->once()->with('lfs-user', 'lfs-secret')->andReturnSelf();
+        $failingLfs->shouldReceive('login')->once()->andThrow(new RuntimeException('LFS login failed'));
+        $this->app->instance(LeopardsPortal::class, $failingLfs);
+
+        $this->postJson('/api/hub-pn/settings/test-lfs')
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'LFS login failed');
     }
 }
