@@ -1,0 +1,870 @@
+/* Hub PN Manager — Leopards Bulk Reports fetch (Column C · cn,).
+ * Sends Column C values to https://leopardsweb.com/leop/CMS/CodReports in
+ * chunks (default 45,000) using the two bulk-report request templates:
+ *   Type 4: slidervalue=false
+ *   Type 5: slidervalue=true + slidervalue=false
+ * with cnsStr, type, from, to, city, file, city2 fields.
+ *
+ * Because leopardsweb.com does not send CORS headers and its login session
+ * cookie lives on that origin, the modal also generates a standalone
+ * same-origin runner script that can be pasted into the logged-in Leopards ERP
+ * tab's DevTools console to send the exact same requests and download the
+ * responses. */
+(function () {
+  "use strict";
+
+  var API_URL = "https://leopardsweb.com/leop/CMS/CodReports";
+  var MAX_CHUNK = 45000;
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  var state = {
+    values: [],
+    valuesScope: "",
+    chunks: [],
+    counts: [],
+    opts: null,
+    results: [],
+    running: false,
+    aborted: false,
+    abort: null,
+    downloads: [],
+  };
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtInt(n) {
+    return Math.round(Number(n) || 0).toLocaleString("en-US");
+  }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+
+  function pad2(n) { return String(n).padStart(2, "0"); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function todayYmd() {
+    var d = new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+
+  function fmtLeopardsDate(ymd) {
+    var s = String(ymd || "").trim();
+    if (!s) return "";
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m) return s;
+    var mi = Number(m[2]) - 1;
+    if (mi < 0 || mi > 11) return s;
+    return pad2(Number(m[3])) + "-" + MONTHS[mi] + "-" + m[1];
+  }
+
+  function colCIndex() {
+    var eng = window.hubpnEngine;
+    if (!eng || !eng.cols || !eng.cols.length) return -1;
+    for (var i = 0; i < eng.cols.length; i++) {
+      if (eng.cols[i].x === "C") return i;
+    }
+    return eng.cols.length > 2 ? 2 : -1;
+  }
+
+  function collectValues(scope) {
+    var eng = window.hubpnEngine;
+    var c = colCIndex();
+    if (!eng || c < 0) return [];
+    var refs = [];
+    if (scope === "filtered") {
+      if (window.HubApp && typeof window.HubApp.getFilteredRefs === "function") {
+        refs = window.HubApp.getFilteredRefs();
+      }
+    } else {
+      var deleted = eng.deleted || new Set();
+      var pubDeleted = eng.pubDeleted || new Set();
+      for (var b = 0; b < eng.nBase; b++) {
+        if (deleted.has(b) || pubDeleted.has(b)) continue;
+        refs.push(b);
+      }
+      var local = eng.local || [];
+      for (var li = 0; li < local.length; li++) refs.push(eng.nBase + li);
+    }
+    var out = [];
+    for (var k = 0; k < refs.length; k++) {
+      var v = eng.getValue(refs[k], c);
+      v = v == null ? "" : String(v).trim();
+      if (v) out.push(v);
+    }
+    return out;
+  }
+
+  function getValues(scope) {
+    if (state.valuesScope === scope) return state.values;
+    state.values = collectValues(scope);
+    state.valuesScope = scope;
+    return state.values;
+  }
+
+  function invalidateValues() {
+    state.valuesScope = "";
+    state.values = [];
+  }
+
+  function readOptions() {
+    var chunkSize = Math.floor(Number($("leopardsChunkSize").value) || 0);
+    if (!chunkSize || chunkSize < 1) chunkSize = MAX_CHUNK;
+    if (chunkSize > MAX_CHUNK) chunkSize = MAX_CHUNK;
+    var types = [];
+    if ($("leopardsType4") && $("leopardsType4").checked) {
+      types.push({ type: "4", slidervalues: ["false"], label: "Type 4" });
+    }
+    if ($("leopardsType5") && $("leopardsType5").checked) {
+      types.push({ type: "5", slidervalues: ["true", "false"], label: "Type 5" });
+    }
+    return {
+      scope: $("leopardsScope") && $("leopardsScope").value === "filtered" ? "filtered" : "all",
+      chunkSize: chunkSize,
+      from: fmtLeopardsDate($("leopardsFrom") ? $("leopardsFrom").value : ""),
+      to: fmtLeopardsDate($("leopardsTo") ? $("leopardsTo").value : ""),
+      types: types,
+      autoDownload: !!($("leopardsAutoDownload") && $("leopardsAutoDownload").checked),
+    };
+  }
+
+  function updateSummary() {
+    var opts = readOptions();
+    var values = getValues(opts.scope);
+    var chunkCount = values.length ? Math.ceil(values.length / opts.chunkSize) : 0;
+    var reqCount = chunkCount * opts.types.length;
+    var typeParts = opts.types.map(function (t) { return t.label + " × " + fmtInt(chunkCount); });
+    var summary = $("leopardsSummary");
+    if (summary) {
+      summary.innerHTML =
+        '<span class="pub-chip">Column C values: ' + esc(fmtInt(values.length)) + '</span>' +
+        '<span class="pub-chip">Chunk size: ' + esc(fmtInt(opts.chunkSize)) + '</span>' +
+        '<span class="pub-chip">Chunks: ' + esc(fmtInt(chunkCount)) + '</span>' +
+        '<span class="pub-chip">Requests: ' + esc(fmtInt(reqCount)) +
+          (typeParts.length ? ' (' + esc(typeParts.join(" + ")) + ')' : '') + '</span>' +
+        '<span class="pub-chip">Date: ' + esc(opts.from || "(blank)") + ' → ' + esc(opts.to || "(blank)") + '</span>' +
+        '<span class="muted">Scope: ' + (opts.scope === "filtered" ? "current filtered table rows" : "all live rows") +
+          ' · Endpoint: <code>POST ' + esc(API_URL) + '</code></span>';
+    }
+    var foot = $("leopardsFootNote");
+    if (foot) {
+      foot.textContent = reqCount
+        ? fmtInt(reqCount) + " request(s) · " + fmtInt(values.length) + " Column C values · chunk " + fmtInt(opts.chunkSize)
+        : "Column C values ya request type select karein.";
+    }
+    refreshButtons(values.length, opts.types.length);
+  }
+
+  function refreshButtons(valueCount, typeCount) {
+    var go = $("leopardsGoBtn");
+    var runner = $("leopardsRunnerBtn");
+    var stop = $("leopardsStopBtn");
+    if (state.running) {
+      if (go) go.disabled = true;
+      if (runner) runner.disabled = true;
+      if (stop) stop.hidden = false;
+      return;
+    }
+    if (go) go.disabled = !(valueCount > 0 && typeCount > 0);
+    if (runner) runner.disabled = !(valueCount > 0 && typeCount > 0);
+    if (stop) stop.hidden = true;
+  }
+
+  function setInputsDisabled(disabled) {
+    ["leopardsScope", "leopardsChunkSize", "leopardsFrom", "leopardsTo", "leopardsType4", "leopardsType5", "leopardsAutoDownload"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.disabled = disabled;
+    });
+  }
+
+  function setMsg(text, cls) {
+    var el = $("leopardsMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+
+  function updateProgress(done, total) {
+    var bar = $("leopardsProgressBar");
+    var txt = $("leopardsProgressText");
+    var pct = total ? Math.round((done / total) * 100) : 0;
+    if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+    if (txt) txt.textContent = fmtInt(done) + " / " + fmtInt(total) + " requests complete";
+  }
+
+  function buildChunkStrings(values, chunkSize) {
+    var chunks = [];
+    var counts = [];
+    for (var i = 0; i < values.length; i += chunkSize) {
+      var part = values.slice(i, i + chunkSize);
+      counts.push(part.length);
+      chunks.push(part.join("\r\n") + "\r\n");
+    }
+    return { chunks: chunks, counts: counts };
+  }
+
+  function buildRequests(chunks, counts, opts) {
+    var reqs = [];
+    for (var ci = 0; ci < chunks.length; ci++) {
+      for (var ti = 0; ti < opts.types.length; ti++) {
+        var t = opts.types[ti];
+        reqs.push({
+          seq: reqs.length + 1,
+          chunkIndex: ci,
+          chunkNo: ci + 1,
+          chunkCount: chunks.length,
+          count: counts[ci],
+          type: t.type,
+          typeLabel: t.label,
+          slidervalues: t.slidervalues.slice(),
+          cnsStr: chunks[ci],
+          from: opts.from,
+          to: opts.to,
+        });
+      }
+    }
+    return reqs;
+  }
+
+  function buildFormData(req) {
+    var fd = new FormData();
+    fd.append("cnsStr", req.cnsStr);
+    for (var i = 0; i < req.slidervalues.length; i++) fd.append("slidervalue", req.slidervalues[i]);
+    fd.append("type", req.type);
+    fd.append("from", req.from);
+    fd.append("to", req.to);
+    fd.append("city", "");
+    fd.append("file", new Blob([], { type: "application/octet-stream" }), "");
+    fd.append("city2", "");
+    return fd;
+  }
+
+  function extFor(ct) {
+    var s = String(ct || "").toLowerCase();
+    if (s.indexOf("spreadsheetml") >= 0) return "xlsx";
+    if (s.indexOf("ms-excel") >= 0) return "xls";
+    if (s.indexOf("text/csv") >= 0) return "csv";
+    if (s.indexOf("application/pdf") >= 0) return "pdf";
+    if (s.indexOf("application/json") >= 0) return "json";
+    if (s.indexOf("application/zip") >= 0) return "zip";
+    if (s.indexOf("text/plain") >= 0) return "txt";
+    if (s.indexOf("xml") >= 0) return "xml";
+    if (s.indexOf("text/html") >= 0) return "html";
+    return "bin";
+  }
+
+  function filenameFromDisposition(cd) {
+    if (!cd) return "";
+    var m = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(cd);
+    if (m) {
+      var raw = m[1].trim().replace(/^"|"$/g, "");
+      try { return decodeURIComponent(raw); } catch (e) { return raw; }
+    }
+    m = /filename\s*=\s*"?([^";]+)"?/i.exec(cd);
+    return m ? m[1].trim() : "";
+  }
+
+  function safeName(s) {
+    return String(s || "").replace(/[\\\/:*?"<>|\r\n]+/g, "_").slice(0, 160);
+  }
+
+  function responseFilename(req, cd, ct) {
+    var server = safeName(filenameFromDisposition(cd));
+    if (server) return "t" + req.type + "-c" + pad2(req.chunkNo) + "-" + server;
+    var fromPart = String(req.from || "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    return "leopards-t" + req.type + "-chunk-" + pad2(req.chunkNo) + "-of-" + pad2(req.chunkCount) +
+      (fromPart ? "-" + fromPart : "") + "." + extFor(ct);
+  }
+
+  function trigDownloadUrl(url, name) {
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name || "download";
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function cleanupDownloads() {
+    for (var i = 0; i < state.downloads.length; i++) {
+      try { URL.revokeObjectURL(state.downloads[i]); } catch (e) {}
+    }
+    state.downloads = [];
+    if (state.results) {
+      for (var r = 0; r < state.results.length; r++) {
+        state.results[r].blobUrl = "";
+        state.results[r].blob = null;
+      }
+    }
+  }
+
+  function isLoginResponse(res, preview) {
+    if (res && res.redirected && !/CodReports/i.test(res.url || "")) return true;
+    var p = String(preview || "");
+    if (/Sign\s*In/i.test(p) && /<form/i.test(p) && !/\bCN\b|Consignment|CodReports/i.test(p)) return true;
+    return false;
+  }
+
+  function statusLabel(r) {
+    if (r.status === "pending") return "Pending";
+    if (r.status === "sending") return "Sending…";
+    if (r.status === "ok") return "OK" + (r.downloaded ? " ✓" : "");
+    if (r.status === "error") return "Failed";
+    if (r.status === "warn") return "Warning";
+    if (r.status === "skipped") return "Skipped";
+    if (r.status === "stopped") return "Stopped";
+    return r.status;
+  }
+
+  function statusClass(r) {
+    if (r.status === "ok") return "lf-ok";
+    if (r.status === "error") return "lf-err";
+    if (r.status === "warn" || r.status === "stopped") return "lf-warn";
+    if (r.status === "sending") return "lf-sending";
+    return "lf-pending";
+  }
+
+  function renderResults() {
+    var table = $("leopardsResults");
+    if (!table) return;
+    if (!state.results.length) {
+      table.innerHTML = "";
+      return;
+    }
+    var html = "<thead><tr>" +
+      "<th>#</th><th>Request</th><th>CNs</th><th>Status</th><th>HTTP</th><th>Size</th><th>Result</th>" +
+      "</tr></thead><tbody>";
+    for (var i = 0; i < state.results.length; i++) {
+      var r = state.results[i];
+      var req = r.req;
+      var detail = "";
+      if (r.blobUrl) {
+        detail = '<a class="lf-dl" href="' + esc(r.blobUrl) + '" download="' + esc(r.fileName) + '">' +
+          esc(r.fileName) + '</a>' + (r.downloaded ? ' <span class="muted">(downloaded)</span>' : '');
+      } else if (r.detail) {
+        detail = esc(r.detail);
+      } else if (r.status === "pending") {
+        detail = '<span class="muted">Waiting…</span>';
+      } else if (r.status === "sending") {
+        detail = '<span class="muted">Request ja rahi hai…</span>';
+      }
+      html += '<tr' + (r.status === "sending" ? ' class="lf-row-active"' : '') + '>' +
+        '<td>' + req.seq + '</td>' +
+        '<td>' + esc(req.typeLabel + " · Chunk " + req.chunkNo + "/" + req.chunkCount) + '</td>' +
+        '<td>' + esc(fmtInt(req.count)) + '</td>' +
+        '<td class="' + statusClass(r) + '">' + esc(statusLabel(r)) + '</td>' +
+        '<td>' + (r.http != null ? esc(r.http) : "—") + '</td>' +
+        '<td>' + (r.size != null ? esc(fmtBytes(r.size)) : "—") + '</td>' +
+        '<td class="lf-detail">' + detail + '</td>' +
+        '</tr>';
+    }
+    table.innerHTML = html + "</tbody>";
+  }
+
+  function corsHint() {
+    return "Leopards server CORS allow nahi karta / login session nahi mila. Isi modal se 'Download Leopards Runner (.js)' lein aur Leopards ERP tab (logged in) ke DevTools Console me chalayein — wahi requests same-origin cookies ke sath jayengi.";
+  }
+
+  async function runRequests() {
+    if (state.running) return;
+    var opts = readOptions();
+    if (!opts.types.length) {
+      setMsg("Kam az kam ek request type (Type 4 ya Type 5) select karein.", "err");
+      return;
+    }
+    invalidateValues();
+    var values = getValues(opts.scope);
+    if (!values.length) {
+      setMsg(opts.scope === "filtered"
+        ? "Current filtered table rows me Column C ki koi value nahi mili."
+        : "Column C me koi value nahi mili.", "err");
+      return;
+    }
+    var built = buildChunkStrings(values, opts.chunkSize);
+    state.chunks = built.chunks;
+    state.counts = built.counts;
+    state.opts = opts;
+    var reqs = buildRequests(built.chunks, built.counts, opts);
+    state.results = reqs.map(function (req) {
+      return {
+        req: req,
+        status: "pending",
+        http: null,
+        size: null,
+        contentType: "",
+        detail: "",
+        fileName: "",
+        blobUrl: "",
+        blob: null,
+        preview: "",
+        downloaded: false,
+      };
+    });
+
+    cleanupDownloads();
+    state.running = true;
+    state.aborted = false;
+    state.abort = new AbortController();
+    setInputsDisabled(true);
+    refreshButtons(values.length, opts.types.length);
+    setMsg("", "");
+    var wrap = $("leopardsProgressWrap");
+    if (wrap) wrap.hidden = false;
+    renderResults();
+    updateProgress(0, state.results.length);
+
+    var errorNote = "";
+    var errorCls = "err";
+    var total = state.results.length;
+    var completed = 0;
+    try {
+      for (var i = 0; i < state.results.length; i++) {
+        if (state.aborted) break;
+        var r = state.results[i];
+        r.status = "sending";
+        renderResults();
+        updateProgress(completed, total);
+        try {
+          var res = await fetch(API_URL, {
+            method: "POST",
+            mode: "cors",
+            credentials: "include",
+            body: buildFormData(r.req),
+            signal: state.abort.signal,
+          });
+          r.http = res.status;
+          var ct = res.headers.get("content-type") || "";
+          var cd = res.headers.get("content-disposition") || "";
+          var blob = await res.blob();
+          r.size = blob.size;
+          r.contentType = ct;
+          var preview = "";
+          if (/text\/html|text\/plain|json|xml/i.test(ct)) {
+            try { preview = await blob.slice(0, 1500).text(); } catch (e) { preview = ""; }
+          }
+          r.preview = preview;
+          var loginRedirect = isLoginResponse(res, preview);
+          if (!res.ok) {
+            r.status = "error";
+            r.detail = "HTTP " + res.status + (preview ? " — " + preview.replace(/\s+/g, " ").slice(0, 160) : "");
+          } else if (loginRedirect) {
+            r.status = "warn";
+            r.detail = "Login page mila — Leopards ERP me sign in karein.";
+            errorNote = "Leopards login page mila — pehle https://leopardsweb.com/leop/ par sign in karein, phir dobara try karein ya Runner script use karein.";
+            errorCls = "warn";
+            for (var j = i + 1; j < state.results.length; j++) {
+              state.results[j].status = "skipped";
+              state.results[j].detail = "Login page redirect — baqi requests skip.";
+            }
+            break;
+          } else {
+            r.fileName = responseFilename(r.req, cd, ct);
+            r.blob = blob;
+            r.blobUrl = URL.createObjectURL(blob);
+            state.downloads.push(r.blobUrl);
+            r.status = "ok";
+            if (opts.autoDownload) {
+              trigDownloadUrl(r.blobUrl, r.fileName);
+              r.downloaded = true;
+            }
+          }
+        } catch (err) {
+          if (state.aborted || (err && err.name === "AbortError")) {
+            r.status = "stopped";
+            r.detail = "Stop kiya gaya.";
+            for (var s = i + 1; s < state.results.length; s++) {
+              state.results[s].status = "stopped";
+              state.results[s].detail = "Stopped.";
+            }
+            break;
+          }
+          var msgText = err && err.message ? err.message : String(err);
+          r.status = "error";
+          r.detail = msgText;
+          errorNote = "Request fail: " + msgText + " — " + corsHint();
+          errorCls = "err";
+          for (var m = i + 1; m < state.results.length; m++) {
+            state.results[m].status = "skipped";
+            state.results[m].detail = "Pehli request fail hone ki wajah se skip.";
+          }
+          break;
+        }
+        completed = i + 1;
+        renderResults();
+        updateProgress(completed, total);
+        if (state.aborted) break;
+        if (i < state.results.length - 1) await sleep(350);
+      }
+    } finally {
+      state.running = false;
+      state.abort = null;
+      setInputsDisabled(false);
+      renderResults();
+      updateProgress(total - state.results.filter(function (x) { return x.status === "pending" || x.status === "sending"; }).length, total);
+      var okCount = state.results.filter(function (x) { return x.status === "ok"; }).length;
+      var issueCount = state.results.filter(function (x) { return x.status === "error" || x.status === "warn"; }).length;
+      if (state.aborted) {
+        setMsg("Stopped — " + fmtInt(okCount) + " / " + fmtInt(total) + " requests complete.", "warn");
+      } else if (errorNote) {
+        setMsg(errorNote, errorCls);
+      } else if (issueCount) {
+        setMsg(fmtInt(okCount) + " / " + fmtInt(total) + " requests OK · " + fmtInt(issueCount) + " issue(s) — details table me dekhein.", "warn");
+      } else {
+        setMsg("All " + fmtInt(total) + " requests complete ✓" +
+          (opts.autoDownload ? " — responses download ho gaye." : " — har row ke file link se download karein."), "ok");
+      }
+      refreshButtons(values.length, opts.types.length);
+      var modal = $("leopardsModal");
+      if (modal && modal.hidden) cleanupDownloads();
+    }
+  }
+
+  function stopRun() {
+    if (!state.running) return;
+    state.aborted = true;
+    if (state.abort) {
+      try { state.abort.abort(); } catch (e) {}
+    }
+  }
+
+  /* ============================================================
+   * Same-origin runner script for the logged-in Leopards ERP tab
+   * ============================================================ */
+  function bytesToB64(u8) {
+    var parts = [];
+    var CH = 0x8000;
+    for (var i = 0; i < u8.length; i += CH) {
+      parts.push(String.fromCharCode.apply(null, u8.subarray(i, i + CH)));
+    }
+    return btoa(parts.join(""));
+  }
+
+  async function gzipBase64(text) {
+    if (typeof CompressionStream === "undefined") return null;
+    try {
+      var stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+      var buf = await new Response(stream).arrayBuffer();
+      return bytesToB64(new Uint8Array(buf));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function buildRunnerScript(payloadJson, compressedB64) {
+    var meta = JSON.parse(payloadJson);
+    var metaNoChunks = {
+      counts: meta.counts,
+      from: meta.from,
+      to: meta.to,
+      types: meta.types.map(function (t) { return { type: t.type, slidervalues: t.slidervalues, label: t.label }; }),
+    };
+    var metaLiteral = JSON.stringify(metaNoChunks).replace(/</g, "\\u003c");
+    var dataDecl;
+    if (compressedB64) {
+      dataDecl = "  var COMPRESSED = " + JSON.stringify(compressedB64) + ";\n" +
+        "  var PLAIN = null;\n" +
+        "  var META = " + metaLiteral + ";\n";
+    } else {
+      dataDecl = "  var COMPRESSED = \"\";\n" +
+        "  var PLAIN = " + JSON.stringify(meta.chunks).replace(/</g, "\\u003c") + ";\n" +
+        "  var META = " + metaLiteral + ";\n";
+    }
+    return [
+      "/* Leopards Bulk Runner — Hub PN Manager generated script.",
+      " * 1) https://leopardsweb.com/leop/CMS/CodReports/Index par login karein.",
+      " * 2) Usi tab me DevTools (F12) -> Console kholein.",
+      " * 3) Is file ka poora content paste karke Enter dabayein.",
+      " * 4) Script same-origin session ke sath requests bhej kar responses download karegi.",
+      " */",
+      "(function () {",
+      "  \"use strict\";",
+      "  var API = \"https://leopardsweb.com/leop/CMS/CodReports\";",
+      dataDecl,
+      "  function pad2(n) { return String(n).padStart(2, \"0\"); }",
+      "  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }",
+      "  function extFor(ct) {",
+      "    var s = String(ct || \"\").toLowerCase();",
+      "    if (s.indexOf(\"spreadsheetml\") >= 0) return \"xlsx\";",
+      "    if (s.indexOf(\"ms-excel\") >= 0) return \"xls\";",
+      "    if (s.indexOf(\"text/csv\") >= 0) return \"csv\";",
+      "    if (s.indexOf(\"application/pdf\") >= 0) return \"pdf\";",
+      "    if (s.indexOf(\"application/json\") >= 0) return \"json\";",
+      "    if (s.indexOf(\"application/zip\") >= 0) return \"zip\";",
+      "    if (s.indexOf(\"text/plain\") >= 0) return \"txt\";",
+      "    if (s.indexOf(\"xml\") >= 0) return \"xml\";",
+      "    if (s.indexOf(\"text/html\") >= 0) return \"html\";",
+      "    return \"bin\";",
+      "  }",
+      "  function filenameFromDisposition(cd) {",
+      "    if (!cd) return \"\";",
+      "    var m = /filename\\*\\s*=\\s*(?:UTF-8'')?([^;]+)/i.exec(cd);",
+      "    if (m) {",
+      "      var raw = m[1].trim().replace(/^\"|\"$/g, \"\");",
+      "      try { return decodeURIComponent(raw); } catch (e) { return raw; }",
+      "    }",
+      "    m = /filename\\s*=\\s*\"?([^\";]+)\"?/i.exec(cd);",
+      "    return m ? m[1].trim() : \"\";",
+      "  }",
+      "  function safeName(s) { return String(s || \"\").replace(/[\\\\\\/:*?\"<>|\\r\\n]+/g, \"_\").slice(0, 160); }",
+      "  function trigDownload(blob, name) {",
+      "    var url = URL.createObjectURL(blob);",
+      "    var a = document.createElement(\"a\");",
+      "    a.href = url; a.download = name || \"download\"; a.rel = \"noopener\";",
+      "    document.body.appendChild(a); a.click(); a.remove();",
+      "    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);",
+      "  }",
+      "  async function loadChunks() {",
+      "    if (PLAIN) return PLAIN;",
+      "    var bin = atob(COMPRESSED);",
+      "    var bytes = new Uint8Array(bin.length);",
+      "    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);",
+      "    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(\"gzip\"));",
+      "    var data = JSON.parse(await new Response(stream).text());",
+      "    return Array.isArray(data) ? data : data.chunks;",
+      "  }",
+      "  (async function main() {",
+      "    var old = document.getElementById(\"lf-runner-panel\");",
+      "    if (old) old.remove();",
+      "    var box = document.createElement(\"div\");",
+      "    box.id = \"lf-runner-panel\";",
+      "    box.style.cssText = \"position:fixed;top:14px;right:14px;z-index:2147483647;background:#0f172a;color:#fff;padding:14px 16px;border-radius:12px;font:13px/1.45 system-ui,Segoe UI,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.45);width:340px;max-width:calc(100vw - 28px);\";",
+      "    box.innerHTML = '<div style=\"font-weight:800;font-size:14px;margin-bottom:6px;\">Leopards Bulk Fetch</div>' +",
+      "      '<div id=\"lf-runner-status\" style=\"font-size:12.5px;margin-bottom:8px;\">Payload load ho raha hai…</div>' +",
+      "      '<div style=\"height:6px;background:rgba(255,255,255,.16);border-radius:999px;overflow:hidden;margin-bottom:10px;\"><div id=\"lf-runner-bar\" style=\"height:100%;width:0%;background:#22c55e;transition:width .2s;\"></div></div>' +",
+      "      '<div style=\"display:flex;gap:8px;justify-content:flex-end;\"><button id=\"lf-runner-stop\" type=\"button\" style=\"background:#ef4444;color:#fff;border:0;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer;\">Stop</button>' +",
+      "      '<button id=\"lf-runner-close\" type=\"button\" style=\"background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer;\">Close</button></div>';",
+      "    document.body.appendChild(box);",
+      "    var statusEl = box.querySelector(\"#lf-runner-status\");",
+      "    var barEl = box.querySelector(\"#lf-runner-bar\");",
+      "    var stopEl = box.querySelector(\"#lf-runner-stop\");",
+      "    var closeEl = box.querySelector(\"#lf-runner-close\");",
+      "    var stopped = false, controller = null;",
+      "    stopEl.addEventListener(\"click\", function () { stopped = true; if (controller) { try { controller.abort(); } catch (e) {} } statusEl.textContent = \"Stopping…\"; });",
+      "    closeEl.addEventListener(\"click\", function () { stopped = true; if (controller) { try { controller.abort(); } catch (e) {} } box.remove(); });",
+      "    var chunks;",
+      "    try { chunks = await loadChunks(); }",
+      "    catch (err) { statusEl.textContent = \"Payload load fail: \" + err; return; }",
+      "    var requests = [];",
+      "    for (var ci = 0; ci < chunks.length; ci++) {",
+      "      for (var ti = 0; ti < META.types.length; ti++) {",
+      "        requests.push({ cnsStr: chunks[ci], count: META.counts[ci], chunkNo: ci + 1, chunkCount: chunks.length, type: META.types[ti].type, slidervalues: META.types[ti].slidervalues, typeLabel: META.types[ti].label });",
+      "      }",
+      "    }",
+      "    var ok = 0, fail = 0, loginBlocked = false;",
+      "    for (var i = 0; i < requests.length; i++) {",
+      "      if (stopped) break;",
+      "      var req = requests[i];",
+      "      statusEl.textContent = \"Request \" + (i + 1) + \" / \" + requests.length + \" · \" + req.typeLabel + \" · Chunk \" + req.chunkNo + \"/\" + req.chunkCount + \" (\" + req.count + \" CNs)\";",
+      "      var fd = new FormData();",
+      "      fd.append(\"cnsStr\", req.cnsStr);",
+      "      for (var si = 0; si < req.slidervalues.length; si++) fd.append(\"slidervalue\", req.slidervalues[si]);",
+      "      fd.append(\"type\", req.type);",
+      "      fd.append(\"from\", META.from);",
+      "      fd.append(\"to\", META.to);",
+      "      fd.append(\"city\", \"\");",
+      "      fd.append(\"file\", new Blob([], { type: \"application/octet-stream\" }), \"\");",
+      "      fd.append(\"city2\", \"\");",
+      "      controller = new AbortController();",
+      "      try {",
+      "        var res = await fetch(API, { method: \"POST\", body: fd, credentials: \"include\", signal: controller.signal });",
+      "        if (!res.ok) {",
+      "          fail++;",
+      "          console.warn(\"Leopards Bulk Fetch: HTTP \" + res.status + \" (request \" + (i + 1) + \")\");",
+      "        } else {",
+      "          var blob = await res.blob();",
+      "          var ct = res.headers.get(\"content-type\") || \"\";",
+      "          var cd = res.headers.get(\"content-disposition\") || \"\";",
+      "          var preview = \"\";",
+      "          if (/text\\/html|text\\/plain|json|xml/i.test(ct)) {",
+      "            try { preview = await blob.slice(0, 1500).text(); } catch (e) {}",
+      "          }",
+      "          var loginRedirect = (res.redirected && !/CodReports/i.test(res.url || \"\")) || (/Sign\\s*In/i.test(preview) && /<form/i.test(preview) && !/\\bCN\\b|Consignment|CodReports/i.test(preview));",
+      "          if (loginRedirect) {",
+      "            fail++;",
+      "            statusEl.textContent = \"Leopards login page mila — pehle https://leopardsweb.com/leop/ par sign in karein, phir script dobara chalayein.\";",
+      "            box.style.background = \"#7f1d1d\";",
+      "            loginBlocked = true;",
+      "            console.warn(\"Leopards Bulk Fetch: login redirect — sign in karein.\");",
+      "            break;",
+      "          }",
+      "          var server = safeName(filenameFromDisposition(cd));",
+      "          var fileName = server ? (\"t\" + req.type + \"-c\" + pad2(req.chunkNo) + \"-\" + server) : (\"leopards-t\" + req.type + \"-chunk-\" + pad2(req.chunkNo) + \"-of-\" + pad2(req.chunkCount) + \".\" + extFor(ct));",
+      "          trigDownload(blob, fileName);",
+      "          ok++;",
+      "          console.log(\"Leopards Bulk Fetch: OK \" + (i + 1) + \"/\" + requests.length + \" → \" + fileName + \" (\" + blob.size + \" bytes)\");",
+      "        }",
+      "      } catch (err) {",
+      "        if (stopped || (err && err.name === \"AbortError\")) { console.log(\"Leopards Bulk Fetch: stopped\"); break; }",
+      "        fail++;",
+      "        console.warn(\"Leopards Bulk Fetch: request \" + (i + 1) + \" failed:\", err);",
+      "      }",
+      "      var doneCount = ok + fail;",
+      "      barEl.style.width = Math.round((doneCount / requests.length) * 100) + \"%\";",
+      "      statusEl.textContent = doneCount + \" / \" + requests.length + \" complete · OK \" + ok + \" · failed \" + fail + \" · browser multiple downloads allow karein\";",
+      "      await sleep(400);",
+      "    }",
+      "    if (loginBlocked) {",
+      "      /* login message already shown; keep it visible */",
+      "    } else if (!stopped) {",
+      "      barEl.style.width = \"100%\";",
+      "      statusEl.textContent = \"Done: \" + ok + \" / \" + requests.length + \" requests OK\" + (fail ? \" · \" + fail + \" failed\" : \"\") + \" — responses download ho gaye.\";",
+      "    } else {",
+      "      statusEl.textContent = \"Stopped · OK \" + ok + \" · failed \" + fail;",
+      "    }",
+      "    console.log(\"Leopards Bulk Fetch finished. OK=\" + ok + \" failed=\" + fail);",
+      "  })();",
+      "})();",
+    ].join("\n");
+  }
+
+  async function downloadRunner() {
+    var opts = readOptions();
+    if (!opts.types.length) {
+      setMsg("Kam az kam ek request type (Type 4 ya Type 5) select karein.", "err");
+      return;
+    }
+    invalidateValues();
+    var values = getValues(opts.scope);
+    if (!values.length) {
+      setMsg("Column C me koi value nahi mili.", "err");
+      return;
+    }
+    var btn = $("leopardsRunnerBtn");
+    if (btn) btn.disabled = true;
+    setMsg("Runner script ban raha hai…", "");
+    try {
+      var built = buildChunkStrings(values, opts.chunkSize);
+      var payload = {
+        chunks: built.chunks,
+        counts: built.counts,
+        from: opts.from,
+        to: opts.to,
+        types: opts.types.map(function (t) { return { type: t.type, slidervalues: t.slidervalues, label: t.label }; }),
+      };
+      var json = JSON.stringify(payload);
+      var b64 = await gzipBase64(json);
+      var script = buildRunnerScript(json, b64);
+      var blob = new Blob([script], { type: "text/javascript;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      trigDownloadUrl(url, "leopards-bulk-runner.js");
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 60000);
+      state.chunks = built.chunks;
+      state.counts = built.counts;
+      state.opts = opts;
+      setMsg("Runner download ho gaya (" + fmtBytes(blob.size) + "). Ab Leopards ERP tab (logged in) me DevTools → Console kholein aur is file ka content paste/run karein — wahi " +
+        fmtInt(built.chunks.length * opts.types.length) + " requests same-origin session ke sath jayengi.", "ok");
+    } catch (err) {
+      setMsg("Runner script fail: " + (err && err.message ? err.message : String(err)), "err");
+    } finally {
+      var foot = $("leopardsFootNote");
+      var values2 = getValues(opts.scope);
+      if (btn) btn.disabled = !(values2.length > 0 && opts.types.length > 0 && !state.running);
+    }
+  }
+
+  /* ============================================================
+   * Modal open / close / wiring
+   * ============================================================ */
+  function openModalLf() {
+    var modal = $("leopardsModal");
+    if (!modal) return;
+    invalidateValues();
+    cleanupDownloads();
+    state.results = [];
+    state.running = false;
+    state.aborted = false;
+    state.abort = null;
+    setInputsDisabled(false);
+    var wrap = $("leopardsProgressWrap");
+    if (wrap) wrap.hidden = true;
+    renderResults();
+    updateProgress(0, 0);
+    setMsg("", "");
+    var fromEl = $("leopardsFrom");
+    var toEl = $("leopardsTo");
+    if (fromEl && !fromEl.value) fromEl.value = todayYmd();
+    if (toEl && !toEl.value) toEl.value = todayYmd();
+    modal.hidden = false;
+    document.body.style.overflow = "hidden";
+    updateSummary();
+  }
+
+  function closeModalLf() {
+    var modal = $("leopardsModal");
+    if (!modal || modal.hidden) return;
+    if (state.running) stopRun();
+    modal.hidden = true;
+    if (!document.querySelector(".modal-backdrop:not([hidden])")) document.body.style.overflow = "";
+    if (!state.running) cleanupDownloads();
+  }
+
+  function init() {
+    var modal = $("leopardsModal");
+    if (!modal) return;
+    document.querySelectorAll("[data-leopards-fetch]").forEach(function (btn) {
+      btn.addEventListener("click", openModalLf);
+    });
+    var closeIds = ["leopardsClose", "leopardsCancel"];
+    closeIds.forEach(function (id) {
+      var el = $(id);
+      if (el) el.addEventListener("click", closeModalLf);
+    });
+    modal.addEventListener("click", function (e) {
+      if (e.target === modal) closeModalLf();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !modal.hidden) {
+        e.preventDefault();
+        closeModalLf();
+      }
+    });
+    ["leopardsScope", "leopardsFrom", "leopardsTo", "leopardsType4", "leopardsType5"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.addEventListener("change", updateSummary);
+    });
+    var chunkEl = $("leopardsChunkSize");
+    if (chunkEl) {
+      chunkEl.addEventListener("change", function () {
+        var v = Math.floor(Number(chunkEl.value) || 0);
+        if (v < 1) v = MAX_CHUNK;
+        if (v > MAX_CHUNK) v = MAX_CHUNK;
+        chunkEl.value = String(v);
+        updateSummary();
+      });
+      chunkEl.addEventListener("input", updateSummary);
+    }
+    var goBtn = $("leopardsGoBtn");
+    if (goBtn) goBtn.addEventListener("click", runRequests);
+    var stopBtn = $("leopardsStopBtn");
+    if (stopBtn) stopBtn.addEventListener("click", stopRun);
+    var runnerBtn = $("leopardsRunnerBtn");
+    if (runnerBtn) runnerBtn.addEventListener("click", downloadRunner);
+    var fromEl = $("leopardsFrom");
+    var toEl = $("leopardsTo");
+    if (fromEl && !fromEl.value) fromEl.value = todayYmd();
+    if (toEl && !toEl.value) toEl.value = todayYmd();
+  }
+
+  window.HubLeopardsFetch = {
+    open: openModalLf,
+    close: closeModalLf,
+    collectValues: collectValues,
+    buildFormData: buildFormData,
+    getState: function () { return state; },
+  };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();

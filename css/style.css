@@ -1228,3 +1228,25 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
   color: #6d28d9;
   cursor: not-allowed;
 }
+
+/* Leopards Bulk Fetch modal */
+.lf-opts { margin-bottom: 12px; }
+.lf-checks { display: flex; flex-direction: column; gap: 7px; margin-bottom: 10px; }
+.lf-note { font-size: 12px; line-height: 1.5; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 9px 11px; margin: 0 0 12px; color: #78350f; }
+.lf-note code { background: rgba(120, 53, 15, 0.08); padding: 1px 4px; border-radius: 4px; }
+.lf-note a { color: #1d4ed8; font-weight: 700; white-space: nowrap; }
+.lf-progress { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; }
+.lf-progress .progress { flex: 1 1 auto; margin: 0; }
+.lf-results-wrap { max-height: 260px; }
+.lf-results { width: 100%; border-collapse: collapse; font-size: 12px; }
+.lf-results th, .lf-results td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; vertical-align: middle; }
+.lf-results thead th { position: sticky; top: 0; background: #f8fafc; color: #475569; font-weight: 700; z-index: 1; }
+.lf-results td.lf-detail { white-space: normal; min-width: 180px; max-width: 420px; word-break: break-word; font-size: 11.5px; color: #475569; }
+.lf-results .lf-ok { color: #166534; font-weight: 700; }
+.lf-results .lf-err { color: #b91c1c; font-weight: 700; }
+.lf-results .lf-warn { color: #b45309; font-weight: 700; }
+.lf-results .lf-pending { color: #64748b; }
+.lf-results .lf-sending { color: #1d4ed8; font-weight: 700; }
+.lf-results tr.lf-row-active td { background: #eff6ff; }
+.lf-results a.lf-dl { font-weight: 700; color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
+#leopardsRunnerBtn:disabled, #leopardsGoBtn:disabled { opacity: 0.55; cursor: not-allowed; }

@@ -1151,7 +1151,7 @@
     refreshInsightViews();
   }
 
-  window.HubApp = { openRowModal, notifyDataChanged };
+  window.HubApp = { openRowModal, notifyDataChanged, getFilteredRefs: () => state.refs.slice() };
 
   async function resetAllLocal() {
     const s = engine.changeSummary();
