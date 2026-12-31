@@ -1,7 +1,8 @@
 /* Hub PN Manager — Last Activity pivot (live from the "all" sheet database).
  * Mirrors the workbook "last activity" pivot: Count of cn, Row Labels = Column
- * BB main station, Column Labels = Column AI l.a rang (4 Days .. 15 Days Plus
- * + No Activity), status CL excluded. Recomputed from window.hubpnEngine (base +
+ * BB main station, Column Labels = the Column AI l.a rang values present in
+ * the current data (dynamic: only existing values show, no empty columns),
+ * status CL excluded. Recomputed from window.hubpnEngine (base +
  * local + published overlay) so local edits/adds/deletes update it live.
  * Full filters (search, status, origin, destination, month, year, type,
  * brand, ageing, pick date, amount, all-column multi-select) filter both the
@@ -475,16 +476,17 @@
   function visibleModel() {
     if (!model) return null;
     var terms = searchTerms();
-    if (!terms.length) {
-      return { hubs: model.hubs, totals: model.totals, search: false, terms: [] };
+    var search = terms.length > 0;
+    var hubs = model.hubs;
+    if (search) {
+      hubs = model.hubs.filter(function (h) {
+        var hay = String(h.label || "").toLowerCase();
+        for (var i = 0; i < terms.length; i++) {
+          if (hay.indexOf(terms[i]) === -1) return false;
+        }
+        return true;
+      });
     }
-    var hubs = model.hubs.filter(function (h) {
-      var hay = String(h.label || "").toLowerCase();
-      for (var i = 0; i < terms.length; i++) {
-        if (hay.indexOf(terms[i]) === -1) return false;
-      }
-      return true;
-    });
     var cells = model.buckets.map(function (_, i) {
       var n = 0;
       for (var k = 0; k < hubs.length; k++) n += hubs[k].cells[i];
@@ -492,7 +494,21 @@
     });
     var total = 0;
     for (var k = 0; k < hubs.length; k++) total += hubs[k].total;
-    return { hubs: hubs, totals: { cells: cells, total: total }, search: true, terms: terms };
+    /* Dynamic columns: show only l.a rang values that actually have rows in
+     * the current view; any empty bucket column is hidden. */
+    var bucketIdx = [];
+    for (var i = 0; i < cells.length; i++) {
+      if (cells[i] > 0) bucketIdx.push(i);
+    }
+    var buckets = bucketIdx.map(function (i) { return model.buckets[i]; });
+    return {
+      hubs: hubs,
+      totals: { cells: cells, total: total },
+      search: search,
+      terms: terms,
+      bucketIdx: bucketIdx,
+      buckets: buckets,
+    };
   }
 
   function computeModel() {
@@ -529,7 +545,8 @@
     }
 
     var view = visibleModel();
-    var buckets = model.buckets;
+    var buckets = view.buckets;
+    var bidx = view.bucketIdx;
     var nCols = 1 + buckets.length + 1;
     var fCount = activeFilterCount();
 
@@ -591,8 +608,8 @@
       html += '<tr>' +
         '<th scope="row" class="pivot-left pivot-click" data-la-cell="1"' + hubAttr +
           ' data-la-bucket="" title="Click to view all rows of ' + esc(h.label) + '">' + esc(h.label) + '</th>' +
-        h.cells.map(function (n, i) {
-          return cell(n, hubAttr + ' data-la-bucket="' + i + '"', "");
+        bidx.map(function (i, k) {
+          return cell(h.cells[i], hubAttr + ' data-la-bucket="' + esc(buckets[k]) + '"', "");
         }).join("") +
         cell(h.total, hubAttr + ' data-la-bucket=""', "pivot-gt") +
       '</tr>';
@@ -602,8 +619,8 @@
     html += '<tr class="pivot-total-row">' +
       '<th scope="row" class="pivot-left pivot-click" data-la-cell="1" data-la-hub="" data-la-bucket="" ' +
         'title="Click to view all matching rows">Grand Total</th>' +
-      t.cells.map(function (n, i) {
-        return cell(n, ' data-la-hub="" data-la-bucket="' + i + '"', "");
+      bidx.map(function (i, k) {
+        return cell(t.cells[i], ' data-la-hub="" data-la-bucket="' + esc(buckets[k]) + '"', "");
       }).join("") +
       cell(t.total, ' data-la-hub="" data-la-bucket=""', "pivot-gt") +
     '</tr>';
@@ -623,15 +640,13 @@
     var dash = api();
     if (!dash || typeof dash.openLastActivityDrill !== "function") return;
     var hub = el.getAttribute("data-la-hub") || "";
-    var bRaw = el.getAttribute("data-la-bucket");
-    var bucketIndex = bRaw === null || bRaw === "" ? -1 : Number(bRaw);
-    if (!isFinite(bucketIndex)) bucketIndex = -1;
+    var bucket = el.getAttribute("data-la-bucket") || "";
     var view = visibleModel();
     var hubs = null;
     if (!hub && view && view.search) hubs = view.hubs.map(function (h) { return h.label; });
     dash.openLastActivityDrill({
       hub: hub,
-      bucketIndex: bucketIndex,
+      bucket: bucket,
       hubs: hubs,
       refs: activeRefs,
     });
@@ -646,14 +661,17 @@
   function exportCsv() {
     if (!model) return;
     var view = visibleModel();
-    var headers = ["Row Labels"].concat(model.buckets).concat(["Grand Total"]);
+    var bidx = view.bucketIdx;
+    var headers = ["Row Labels"].concat(view.buckets).concat(["Grand Total"]);
     var lines = [headers.map(toCsvValue).join(",")];
     for (var r = 0; r < view.hubs.length; r++) {
       var h = view.hubs[r];
-      lines.push([h.label].concat(h.cells, [h.total]).map(toCsvValue).join(","));
+      var vals = bidx.map(function (i) { return h.cells[i]; });
+      lines.push([h.label].concat(vals, [h.total]).map(toCsvValue).join(","));
     }
     var t = view.totals;
-    lines.push(["Grand Total"].concat(t.cells, [t.total]).map(toCsvValue).join(","));
+    var totalCells = bidx.map(function (i) { return t.cells[i]; });
+    lines.push(["Grand Total"].concat(totalCells, [t.total]).map(toCsvValue).join(","));
     var blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);

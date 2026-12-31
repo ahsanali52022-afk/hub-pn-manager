@@ -104,15 +104,32 @@
   const PIVOT_STATUS_SET = new Set(PIVOT_STATUSES);
   const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
 
+  function lastActivityBucketKey(v) {
+    return String(v == null ? "" : v).trim().replace(/\s+/g, " ").toLowerCase();
+  }
   /* Last Activity pivot (live from the "all" sheet): Count of cn, Row Labels =
-   * Column BB main station, Column Labels = Column AI l.a rang (4+ days
-   * buckets + No Activity). Closed shipments (status CL) and 0-3 day buckets are
-   * excluded, matching the workbook "last activity" pivot filters. */
+   * Column BB main station, Column Labels = the Column AI l.a rang values that
+   * actually exist in the current data (dynamic — only present values show;
+   * known workbook buckets keep their order, any other AI value is appended).
+   * Closed shipments (status CL) and 0-3 day buckets are excluded, matching the
+   * workbook "last activity" pivot filters. */
   const LAST_ACTIVITY_BUCKETS = [
     "4 Days", "5 Days", "6  Days", "7 Days", "8 Days", "9- 10 Days",
     "11- 13 Days", "14- 15 Days", "15 Days Plus", "No Activity",
   ];
-  const LAST_ACTIVITY_BUCKET_IDX = new Map(LAST_ACTIVITY_BUCKETS.map((s, i) => [s, i]));
+  const LAST_ACTIVITY_BUCKET_ORDER = new Map(
+    LAST_ACTIVITY_BUCKETS.map((label, i) => [lastActivityBucketKey(label), i])
+  );
+  const LAST_ACTIVITY_BUCKET_LABELS = new Map(
+    LAST_ACTIVITY_BUCKETS.map((label) => [lastActivityBucketKey(label), label])
+  );
+  const LAST_ACTIVITY_EXCLUDED_BUCKETS = new Set([
+    "", "-", "#n/a", "#value!", "#ref!", "#div/0!", "#name?", "#num!", "#null!",
+    "0 days", "1 days", "2 days", "3 days",
+  ]);
+  function lastActivityBucketAllowed(key) {
+    return !!key && !LAST_ACTIVITY_EXCLUDED_BUCKETS.has(key);
+  }
   const LAST_ACTIVITY_CLOSED_STATUS = "CL";
 
   /* Columns shown in the pivot drill-down modal (click a pivot value). */
@@ -178,25 +195,31 @@
   function computeLastActivityPivot(engine, refs) {
     const map = colMap(engine);
     const cCn = map.B, cStatus = map.P, cHub = map.BB, cAi = map.AI;
-    const nB = LAST_ACTIVITY_BUCKETS.length;
-    const hubMap = new Map();
-    const totals = { cells: new Array(nB).fill(0), total: 0 };
+    const hubMap = new Map();        // hub label -> { label, counts: Map(key -> n), total }
+    const bucketCounts = new Map();  // l.a rang key -> row count
+    const bucketLabels = new Map();  // l.a rang key -> observed label
+    let grandTotal = 0;
     const match = (ref) => {
       if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return;
-      const bi = LAST_ACTIVITY_BUCKET_IDX.get(pivotRowValue(engine, ref, cAi));
-      if (bi === undefined) return;
+      const aiRaw = pivotRowValue(engine, ref, cAi);
+      const key = lastActivityBucketKey(aiRaw);
+      if (!lastActivityBucketAllowed(key)) return;
       const hub = pivotRowValue(engine, ref, cHub).trim();
       if (hub === "" || hub === "-" || hub.toUpperCase() === "#N/A") return;
       let h = hubMap.get(hub);
       if (!h) {
-        h = { label: hub, cells: new Array(nB).fill(0), total: 0 };
+        h = { label: hub, counts: new Map(), total: 0 };
         hubMap.set(hub, h);
       }
-      h.cells[bi]++;
+      h.counts.set(key, (h.counts.get(key) || 0) + 1);
       h.total++;
-      totals.cells[bi]++;
-      totals.total++;
+      grandTotal++;
+      bucketCounts.set(key, (bucketCounts.get(key) || 0) + 1);
+      if (!bucketLabels.has(key)) {
+        const txt = String(aiRaw == null ? "" : aiRaw).trim();
+        bucketLabels.set(key, txt || key);
+      }
     };
     if (Array.isArray(refs)) {
       for (let i = 0; i < refs.length; i++) match(refs[i]);
@@ -210,9 +233,33 @@
       const local = engine.local || [];
       for (let li = 0; li < local.length; li++) match(engine.nBase + li);
     }
+
+    /* Column labels are dynamic: every l.a rang value present in the data gets
+     * a column (known buckets in workbook order, any new value appended). */
+    const bucketKeys = Array.from(bucketCounts.keys());
+    bucketKeys.sort((a, b) => {
+      const oa = LAST_ACTIVITY_BUCKET_ORDER.has(a) ? LAST_ACTIVITY_BUCKET_ORDER.get(a) : Infinity;
+      const ob = LAST_ACTIVITY_BUCKET_ORDER.has(b) ? LAST_ACTIVITY_BUCKET_ORDER.get(b) : Infinity;
+      if (oa !== ob) return oa - ob;
+      const la = LAST_ACTIVITY_BUCKET_LABELS.get(a) || bucketLabels.get(a) || a;
+      const lb = LAST_ACTIVITY_BUCKET_LABELS.get(b) || bucketLabels.get(b) || b;
+      return la.localeCompare(lb, undefined, { numeric: true, sensitivity: "base" });
+    });
+    const buckets = bucketKeys.map(
+      (k) => LAST_ACTIVITY_BUCKET_LABELS.get(k) || bucketLabels.get(k) || k
+    );
     const hubs = Array.from(hubMap.values())
+      .map((h) => ({
+        label: h.label,
+        cells: bucketKeys.map((k) => h.counts.get(k) || 0),
+        total: h.total,
+      }))
       .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
-    return { buckets: LAST_ACTIVITY_BUCKETS.slice(), hubs, totals };
+    const totals = {
+      cells: bucketKeys.map((k) => bucketCounts.get(k) || 0),
+      total: grandTotal,
+    };
+    return { buckets, bucketKeys, hubs, totals };
   }
 
   function ageBucketIndex(ageRaw) {
@@ -1659,25 +1706,32 @@
   }
 
   /* Refs behind one Last Activity pivot cell using the same rules as
-   * computeLastActivityPivot (status != CL, cn non-blank, valid 4+ day bucket,
-   * valid main station). opts: { hub, bucketIndex, hubs } — bucketIndex < 0
-   * means all buckets; hubs (optional) limits totals to search-filtered hubs. */
+   * computeLastActivityPivot (status != CL, cn non-blank, allowed l.a rang
+   * value, valid main station). opts: { hub, bucket, hubs } — bucket is the
+   * l.a rang column label (empty/absent = all buckets); hubs (optional) limits
+   * totals to search-filtered hubs. */
   function lastActivityCellRefs(engine, opts) {
     opts = opts || {};
     const map = colMap(engine);
     const cCn = map.B, cStatus = map.P, cHub = map.BB, cAi = map.AI;
     const hubWanted = opts.hub ? String(opts.hub) : "";
-    const bi = opts.bucketIndex != null ? Number(opts.bucketIndex) : -1;
-    const bucketLabel = bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length ? LAST_ACTIVITY_BUCKETS[bi] : null;
+    let bucketLabel = opts.bucket != null ? String(opts.bucket) : "";
+    if (bucketLabel === "" && opts.bucketIndex != null) {
+      const bi = Number(opts.bucketIndex);
+      if (Number.isFinite(bi) && bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length) {
+        bucketLabel = LAST_ACTIVITY_BUCKETS[bi];
+      }
+    }
+    const bucketKey = bucketLabel !== "" ? lastActivityBucketKey(bucketLabel) : null;
     const allowedHubs = Array.isArray(opts.hubs) ? new Set(opts.hubs.map(String)) : null;
     const out = [];
     const match = (ref) => {
       if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return false;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
-      const ai = pivotRowValue(engine, ref, cAi);
-      if (bucketLabel !== null) {
-        if (ai !== bucketLabel) return false;
-      } else if (!LAST_ACTIVITY_BUCKET_IDX.has(ai)) {
+      const aiKey = lastActivityBucketKey(pivotRowValue(engine, ref, cAi));
+      if (bucketKey !== null) {
+        if (aiKey !== bucketKey) return false;
+      } else if (!lastActivityBucketAllowed(aiKey)) {
         return false;
       }
       const hub = pivotRowValue(engine, ref, cHub).trim();
@@ -1715,11 +1769,16 @@
     if (!engine || !$("pivotDrillModal")) return;
     opts = opts || {};
     const hub = opts.hub ? String(opts.hub) : "";
-    const bi = opts.bucketIndex != null ? Number(opts.bucketIndex) : -1;
-    const bucket = bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length ? LAST_ACTIVITY_BUCKETS[bi] : "";
+    let bucket = opts.bucket != null ? String(opts.bucket) : "";
+    if (bucket === "" && opts.bucketIndex != null) {
+      const bi = Number(opts.bucketIndex);
+      if (Number.isFinite(bi) && bi >= 0 && bi < LAST_ACTIVITY_BUCKETS.length) {
+        bucket = LAST_ACTIVITY_BUCKETS[bi];
+      }
+    }
     const hubs = Array.isArray(opts.hubs) ? opts.hubs.map(String) : null;
     const filterRefs = Array.isArray(opts.refs) ? opts.refs : null;
-    const refs = lastActivityCellRefs(engine, { hub, bucketIndex: bi, hubs, refs: filterRefs });
+    const refs = lastActivityCellRefs(engine, { hub, bucket, hubs, refs: filterRefs });
     const stationLabel = hub || (hubs ? `Filtered stations (${hubs.length})` : "All stations");
     const label = bucket ? `${stationLabel} · ${bucket}` : stationLabel;
     const descParts = [];
