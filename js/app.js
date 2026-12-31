@@ -329,7 +329,8 @@
         parts.push(`<tr data-ref="${ref}" class="${rowCls}">`);
         if (isPub) {
           parts.push(`<td class="actions-td"><div class="row-actions">` +
-            `<span class="row-lock" title="Published (shared) row — read-only; edit ya delete nahi ho sakti">🔒 Published</span>` +
+            `<button type="button" class="icon-btn primary" data-act="edit" data-ref="${ref}" title="Edit published row (local save + Publish)">Edit</button>` +
+            `<span class="row-lock" title="Published (shared) row — edit save + Publish se share; delete nahi ho sakti">🔒</span>` +
             `</div></td>`);
         } else {
           parts.push(`<td class="actions-td"><div class="row-actions">` +
@@ -463,7 +464,7 @@
       if (pi.edited) pbits.push(`${fmtInt(pi.edited)} edited`);
       if (pi.deleted) pbits.push(`${fmtInt(pi.deleted)} deleted`);
       extra += ` · published${pi.publishedAt ? " " + fmtDateTime(pi.publishedAt) : ""}` +
-        (pbits.length ? ` (${pbits.join(", ")}, shared read-only)` : "");
+        (pbits.length ? ` (${pbits.join(", ")}, shared — added rows editable, delete locked)` : "");
     }
     const fst = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
     const fx = fst.loaded ? ` · live formulas ✓ (NOW ${fst.nowDate})` : "";
@@ -702,7 +703,7 @@
     const nCols = engine.nCols();
     rowEditingRef = ref;
     const isPubRow = ref !== null && engine.isPublishedLocal && engine.isPublishedLocal(ref);
-    rowReadOnly = !!isPubRow;
+    rowReadOnly = false;
     let values, baseValues, title, hint;
     if (ref === null) {
       values = new Array(nCols).fill("");
@@ -719,8 +720,8 @@
         hint = `Sheet row #${fmtInt(ref + 1)} edit ho rahi hai. Jo cells change karenge wo local edits me save honge (highlight honge); "Reset local changes" se original value wapis aa jayegi. ƒ formula cells locked hain aur input edit karne par live recalculate hote hain.`;
       } else if (isPubRow) {
         baseValues = null;
-        title = "Published Row (read-only)";
-        hint = "Ye row shared published data (data/published.json) se aayi hai — tamam visitors ke liye read-only hai. Isay edit ya delete nahi kar sakte. Aap apni nayi local rows add / edit kar sakte hain.";
+        title = "Edit Published Row (local override)";
+        hint = "Ye row shared published data (data/published.json) se aayi hai. Formula cells locked hain, baqi inputs (jaise clarence, Remark a, clarence end) edit kar sakte hain — save is browser me local override ke tor par hoga aur Publish se sab visitors ke liye update ho jayega. Published row delete nahi ho sakti.";
       } else {
         baseValues = values.slice();
         title = "Edit Local Row";
@@ -735,7 +736,7 @@
     for (let c = 0; c < nCols; c++) {
       const col = engine.cols[c];
       const isFormula = ref === null ? engine.isLocalFormulaCol(c) : engine.isFormulaCell(ref, c);
-      const locked = isPubRow || isFormula;
+      const locked = isFormula;
       const changed = !locked && baseValues && values[c] !== baseValues[c];
       const listAttr = datalistCols.has(c) && !locked ? ` list="dl_${c}"` : "";
       const labelCls = [];
@@ -744,9 +745,7 @@
       const labelAttr = labelCls.length ? ` class="${labelCls.join(" ")}"` : "";
       const fxBadge = isFormula ? `<span class="f-fx" title="Live formula — auto calculated, not editable">ƒ</span>` : "";
       let roAttr = "";
-      if (isPubRow) {
-        roAttr = ` readonly tabindex="-1" title="Published row — read-only" class="field-locked"`;
-      } else if (isFormula) {
+      if (isFormula) {
         roAttr = ` readonly tabindex="-1" title="Live formula cell — value auto calculate hoti hai"` +
           (values[c] === "" ? ` placeholder="ƒ auto"` : "");
       }
@@ -779,8 +778,8 @@
   async function saveRowForm(e) {
     e.preventDefault();
     if (rowSaving) return;
-    if (rowReadOnly || (rowEditingRef !== null && engine.isPublishedLocal && engine.isPublishedLocal(rowEditingRef))) {
-      toast("Published row read-only hai — edit nahi ho sakti.");
+    if (rowReadOnly) {
+      toast("Ye row read-only hai — edit nahi ho sakti.");
       return;
     }
     const nCols = engine.nCols();
@@ -849,7 +848,7 @@
 
   async function handleDeleteRow(ref) {
     if (engine.isPublishedLocal && engine.isPublishedLocal(ref)) {
-      toast("Published row read-only hai — delete nahi ho sakti.");
+      toast("Published row delete nahi ho sakti (edit ho sakti hai).");
       return;
     }
     if (engine.isPublishedDeletedBase && engine.isPublishedDeletedBase(ref)) {
@@ -1160,7 +1159,7 @@
     const msg = "Reset local changes?\n\n" +
       `${fmtInt(s.added)} added, ${fmtInt(s.edited)} edited, ${fmtInt(s.deleted)} deleted rows discard ho jayengi ` +
       `aur original "all" sheet data wapis aa jayega.` +
-      (engine.publishedInfo ? "\n\nPublished (shared) rows barqarar rahengi." : "");
+      (engine.publishedInfo ? "\n\nPublished (shared) rows barqarar rahengi (un ke local overrides discard ho jayenge)." : "");
     if (!window.confirm(msg)) return;
     try {
       await engine.resetLocal();
@@ -1204,7 +1203,7 @@
       `<span class="pub-chip edit">${fmtInt(s.edited)} edited</span>` +
       `<span class="pub-chip del">${fmtInt(s.deleted)} deleted</span>` +
       `<span class="muted">${total
-        ? "Ye changes data/published.json me merge + commit honge. Publish ke baad aap ke personal changes clear ho jayenge; published rows sab ke liye read-only rahengi."
+        ? "Ye changes data/published.json me merge + commit honge. Publish ke baad aap ke personal changes clear ho jayenge; published added rows ke edits bhi publish ho jayenge (delete locked rehti hai)."
         : "Koi personal local change nahi hai — pehle kuch add / edit / delete karein."}</span>`;
   }
   function syncPublishGoBtn() {
@@ -1263,6 +1262,7 @@
       publishedAt: new Date().toISOString(),
       baseRows: patch.baseRows,
       added: patch.added,
+      addedEdits: patch.addedEdits || {},
       edits: patch.edits,
       deleted: patch.deleted,
     };
@@ -1329,8 +1329,11 @@
     } catch (err) {
       console.warn("Published overlay wait failed", err);
     }
-    // Clear this browser's personal changes; published rows are preserved in memory/overlay
-    try { await engine.resetLocal(); } catch (err) { console.warn("Local reset after publish failed", err); }
+    // Fold published added-row edits into shared base, then clear personal changes.
+    try {
+      if (engine.commitPublishedEdits) engine.commitPublishedEdits();
+      await engine.resetLocal();
+    } catch (err) { console.warn("Local reset after publish failed", err); }
 
     const doneMsg = `Published ✓ (+${fmtInt(result.counts.added)} added, ${fmtInt(result.counts.edited)} edited, ${fmtInt(result.counts.deleted)} deleted)`;
     if (live) {

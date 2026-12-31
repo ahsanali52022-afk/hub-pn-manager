@@ -1802,7 +1802,14 @@
   }
 
   function pivotCellEdited(engine, ref, c) {
-    if (ref >= engine.nBase) return false;
+    if (ref >= engine.nBase) {
+      const lr = engine.local && engine.local[ref - engine.nBase];
+      if (lr && lr.pub && engine.pubEdits) {
+        const ed = engine.pubEdits.get(lr.pubIndex);
+        return !!(ed && Object.prototype.hasOwnProperty.call(ed, c));
+      }
+      return false;
+    }
     const ed = engine.edits && engine.edits.get(ref);
     return !!(ed && Object.prototype.hasOwnProperty.call(ed, c));
   }
@@ -1851,17 +1858,13 @@
     } else {
       for (let k = start; k < end; k++) {
         const ref = drill.refs[k];
-        const lockedRow = engine.isPublishedLocal && engine.isPublishedLocal(ref);
         html += `<tr>` + cols.map((c) => {
           let v = c.c !== undefined && c.c >= 0 ? pivotRowValue(engine, ref, c.c) : "";
           if ((c.x === "K" || c.x === "L") && v !== "" && Number.isFinite(Number(v))) v = fmtInt(Number(v));
-          if (c.edit && !lockedRow) {
+          if (c.edit) {
             const edCls = pivotCellEdited(engine, ref, c.c) ? " drill-edited" : "";
             return `<td class="${c.cls} drill-edit${edCls}" data-edit-col="${c.c}" data-ref="${ref}" ` +
               `title="Click to edit ${esc(c.label)}">${esc(v)}</td>`;
-          }
-          if (c.edit && lockedRow) {
-            return `<td class="${c.cls} drill-locked" title="Published row — read-only">${esc(v)}</td>`;
           }
           return `<td class="${c.cls}">${esc(v)}</td>`;
         }).join("") + `</tr>`;
@@ -1914,10 +1917,6 @@
     const ref = Number(td.dataset.ref);
     const col = Number(td.dataset.editCol);
     if (!Number.isFinite(ref) || !Number.isFinite(col)) return;
-    if (engine.isPublishedLocal && engine.isPublishedLocal(ref)) {
-      notify("Published row read-only hai — edit nahi ho sakta.");
-      return;
-    }
     const cur = pivotRowValue(engine, ref, col);
     const label = drillEditColLabel(engine, col);
     td.classList.add("drill-editing");

@@ -2,7 +2,9 @@
  *
  * Personal changes stay in the browser's IndexedDB. "Publish" merges them into
  * data/published.json in the GitHub repo (via the GitHub Contents API) so every
- * visitor sees them. The overlay is loaded read-only at boot by js/app.js.
+ * visitor sees them. The overlay is loaded at boot by js/app.js; published
+ * added rows can carry cell overrides in addedEdits and support per-browser
+ * local overrides that publish through this same patch.
  *
  * Exposes window.HubPublish:
  *   fetchPublished()                 load shared overlay (raw / relative fallback)
@@ -77,6 +79,22 @@
       }
       if (any) edits[key] = out;
     }
+    const addedEditsIn = raw.addedEdits && typeof raw.addedEdits === "object" && !Array.isArray(raw.addedEdits)
+      ? raw.addedEdits : {};
+    const addedEdits = {};
+    for (const key of Object.keys(addedEditsIn)) {
+      if (!/^\d+$/.test(key)) continue;
+      const ch = addedEditsIn[key];
+      if (!ch || typeof ch !== "object" || Array.isArray(ch)) continue;
+      const out = {};
+      let any = false;
+      for (const ck of Object.keys(ch)) {
+        if (!/^\d+$/.test(ck)) continue;
+        out[ck] = ch[ck] == null ? "" : String(ch[ck]);
+        any = true;
+      }
+      if (any) addedEdits[key] = out;
+    }
     const addedIn = Array.isArray(raw.added) ? raw.added : [];
     const added = [];
     for (let i = 0; i < addedIn.length; i++) {
@@ -102,6 +120,7 @@
       publishedAt: typeof raw.publishedAt === "string" ? raw.publishedAt : "",
       baseRows: Number(raw.baseRows) || 0,
       added,
+      addedEdits,
       edits,
       deleted,
     };
@@ -111,6 +130,7 @@
     if (!patch) return true;
     return !patch.publishedAt &&
       !(patch.added && patch.added.length) &&
+      !Object.keys(patch.addedEdits || {}).length &&
       !(patch.deleted && patch.deleted.length) &&
       !Object.keys(patch.edits || {}).length;
   }
@@ -128,11 +148,12 @@
    * - local cell edits override remote cells
    * - deleted base refs are unioned + sorted
    * - remote added rows come first, then local added rows
+   * - added-row edits (addedEdits, keyed by added index) merge cell-by-cell
    * - edits for deleted refs are pruned
    */
   function mergePatches(remoteRaw, localRaw) {
     const local = normalizePatch(localRaw) || normalizePatch({}) || {
-      version: 1, publishedAt: "", baseRows: 0, added: [], edits: {}, deleted: [],
+      version: 1, publishedAt: "", baseRows: 0, added: [], addedEdits: {}, edits: {}, deleted: [],
     };
     const remote = normalizePatch(remoteRaw);
     if (remote && remote.baseRows && local.baseRows && remote.baseRows !== local.baseRows && !isEmptyPatch(remote)) {
@@ -142,10 +163,13 @@
       );
     }
     const added = [];
+    const addedEdits = {};
     const edits = {};
     const delSet = new Set();
     if (remote) {
       for (const row of remote.added) added.push(row.slice());
+      const rae = cloneEdits(remote.addedEdits);
+      for (const key of Object.keys(rae)) addedEdits[key] = rae[key];
       const re = cloneEdits(remote.edits);
       for (const key of Object.keys(re)) edits[key] = re[key];
       for (const ref of remote.deleted) delSet.add(ref);
@@ -154,8 +178,17 @@
     for (const key of Object.keys(le)) {
       edits[key] = Object.assign(edits[key] || {}, le[key]);
     }
+    const lae = cloneEdits(local.addedEdits);
+    for (const key of Object.keys(lae)) {
+      addedEdits[key] = Object.assign(addedEdits[key] || {}, lae[key]);
+    }
     for (const ref of local.deleted) delSet.add(ref);
     for (const row of local.added) added.push(row.slice());
+    for (const key of Object.keys(addedEdits)) {
+      if (!/^\d+$/.test(key) || Number(key) >= added.length || !Object.keys(addedEdits[key]).length) {
+        delete addedEdits[key];
+      }
+    }
     for (const ref of delSet) delete edits[String(ref)];
     const deleted = Array.from(delSet).sort((a, b) => a - b);
     return {
@@ -163,6 +196,7 @@
       publishedAt: new Date().toISOString(),
       baseRows: local.baseRows || (remote ? remote.baseRows : 0),
       added,
+      addedEdits,
       edits,
       deleted,
     };
@@ -403,6 +437,7 @@
       throw new Error("Publish karne ke liye koi local change nahi hai.");
     }
     const localPatch = engine.collectLocalPatch();
+    const editedRows = Object.keys(localPatch.edits).length + Object.keys(localPatch.addedEdits || {}).length;
     const defaultMsg = "Publish local changes (+" + cs.added + " added, " + cs.edited + " edited, " + cs.deleted + " deleted)";
     const commitMessage = String(o.commitMessage || "").trim() || defaultMsg;
 
@@ -439,7 +474,7 @@
           commitSha: json && json.commit ? json.commit.sha : "",
           publishedAt: merged.publishedAt,
           merged,
-          counts: { added: localPatch.added.length, edited: Object.keys(localPatch.edits).length, deleted: localPatch.deleted.length },
+          counts: { added: localPatch.added.length, edited: editedRows, deleted: localPatch.deleted.length },
         };
       }
       const msg = apiErrorMessage(json, res.status);

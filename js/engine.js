@@ -33,11 +33,12 @@
       this.cols = [];
       this.nBase = 0;
       this.edits = new Map();    // baseRow -> { colIdx: stringValue }
+      this.pubEdits = new Map(); // published added row index -> { colIdx: stringValue } (local override)
       this.deleted = new Set();  // baseRow
       this.pubDeleted = new Set(); // baseRow deleted by published.json
       this.publishedInfo = null;  // summary of applied published.json overlay
       this._pubSeq = 0;
-      this.local = [];           // [{ id, values: string[], pub?: true }]
+      this.local = [];           // [{ id, values: string[], pub?: true, pubIndex?, pubValues? }]
       this.nextLocalId = 1;
       this.db = null;
       this._nextIndex = null;
@@ -193,7 +194,17 @@
       ]);
       rows.sort((a, b) => a.id - b.id);
       this.local = rows.map((r) => ({ id: r.id, values: r.values || [] }));
-      this.edits = new Map(edits.map((e) => [e.k, e.cols || {}]));
+      this.edits = new Map();
+      this.pubEdits = new Map();
+      for (const e of edits) {
+        if (typeof e.k === "string" && e.k.indexOf("pub:") === 0) {
+          const idx = Number(e.k.slice(4));
+          if (Number.isInteger(idx) && idx >= 0) this.pubEdits.set(idx, e.cols || {});
+        } else {
+          const ref = Number(e.k);
+          if (Number.isInteger(ref) && ref >= 0) this.edits.set(ref, e.cols || {});
+        }
+      }
       this.deleted = new Set(deleted.map((d) => d.k));
       let maxId = 0;
       for (const r of this.local) if (r.id > maxId) maxId = r.id;
@@ -247,6 +258,8 @@
      * Base edits are baked into base dictionaries (so they behave like base data),
      * published deletes live in pubDeleted, and published added rows are appended
      * to local with pub: true (in-memory only, never written to IndexedDB).
+     * Published added rows may also carry shared addedEdits (keyed by added row
+     * index), and this browser's own local overrides (pubEdits) are layered on top.
      */
     applyPublishedPatch(patch) {
       const n = this.nBase;
@@ -280,7 +293,10 @@
         if (Number.isInteger(ref) && ref >= 0 && ref < n) this.pubDeleted.add(ref);
       }
       let addedCount = 0;
+      let addedEditRows = 0;
       const added = Array.isArray(patch.added) ? patch.added : [];
+      const addedEdits = patch.addedEdits && typeof patch.addedEdits === "object" && !Array.isArray(patch.addedEdits)
+        ? patch.addedEdits : {};
       for (let i = 0; i < added.length; i++) {
         const src = added[i];
         if (!Array.isArray(src)) continue;
@@ -289,7 +305,38 @@
           const v = src[c];
           vals[c] = v == null ? "" : String(v);
         }
-        this.local.push({ id: "pub-" + (++this._pubSeq), pub: true, values: vals });
+        // Shared published edits for this added row (keyed by added-row index).
+        const sharedEd = addedEdits[i] != null ? addedEdits[i] : addedEdits[String(i)];
+        let sharedTouched = false;
+        if (sharedEd && typeof sharedEd === "object" && !Array.isArray(sharedEd)) {
+          for (const ck of Object.keys(sharedEd)) {
+            if (!/^\d+$/.test(ck)) continue;
+            const c = Number(ck);
+            if (!Number.isInteger(c) || c < 0 || c >= nCols) continue;
+            const v = sharedEd[ck];
+            vals[c] = v == null ? "" : String(v);
+            sharedTouched = true;
+          }
+        }
+        if (sharedTouched) addedEditRows++;
+        const pubValues = vals.slice();
+        // Layer this browser's unsaved/local overrides on top.
+        const localEd = this.pubEdits.get(i);
+        if (localEd && typeof localEd === "object") {
+          for (const ck of Object.keys(localEd)) {
+            const c = Number(ck);
+            if (!Number.isInteger(c) || c < 0 || c >= nCols) continue;
+            const v = localEd[ck];
+            vals[c] = v == null ? "" : String(v);
+          }
+        }
+        this.local.push({
+          id: "pub-" + (++this._pubSeq),
+          pub: true,
+          pubIndex: i,
+          pubValues,
+          values: vals,
+        });
         addedCount++;
       }
       this._nextIndex = null;
@@ -303,7 +350,7 @@
         publishedAt,
         baseRows: Number(patch.baseRows) || n,
         added: addedCount,
-        edited: editRows,
+        edited: editRows + addedEditRows,
         deleted: this.pubDeleted.size,
       };
       return this.publishedInfo;
@@ -341,6 +388,24 @@
         }
         if (Object.keys(out).length) edits[String(ref)] = out;
       }
+      const addedEdits = {};
+      for (const lr of this.local) {
+        if (!lr.pub) continue;
+        const ed = this.pubEdits.get(lr.pubIndex);
+        if (!ed) continue;
+        const out = {};
+        const pubVals = lr.pubValues || [];
+        for (const ck of Object.keys(ed)) {
+          const c = Number(ck);
+          if (!Number.isInteger(c) || c < 0 || c >= nCols) continue;
+          if (isLocalFx(c)) continue;
+          const v = ed[ck] == null ? "" : String(ed[ck]);
+          const baseVal = pubVals[c] == null ? "" : String(pubVals[c]);
+          if (v === baseVal) continue;
+          out[ck] = v;
+        }
+        if (Object.keys(out).length) addedEdits[String(lr.pubIndex)] = out;
+      }
       const deleted = [];
       for (const ref of this.deleted) {
         if (ref < 0 || ref >= this.nBase) continue;
@@ -348,7 +413,7 @@
         deleted.push(ref);
       }
       deleted.sort((a, b) => a - b);
-      return { version: 1, baseRows: this.nBase, added, edits, deleted };
+      return { version: 1, baseRows: this.nBase, added, edits, addedEdits, deleted };
     }
 
     /* ---------------- live formulas integration ---------------- */
@@ -551,6 +616,9 @@
       for (const ref of this.edits.keys()) {
         if (!this.isBaseDeleted(ref)) edited++;
       }
+      for (const ed of this.pubEdits.values()) {
+        if (ed && Object.keys(ed).length) edited++;
+      }
       for (const ref of this.deleted) {
         if (!this.pubDeleted.has(ref)) deleted++;
       }
@@ -694,7 +762,7 @@
     async updateRow(ref, newValues) {
       const nCols = this.cols.length;
       let changed = 0;
-      if (this.isPublishedLocal(ref) || this.isPublishedDeletedBase(ref)) return 0;
+      if (this.isPublishedDeletedBase(ref)) return 0;
       const info = this.formulaInfo;
       const crossCols = info ? [info.c.sB, info.c.sD, info.c.sBO, info.c.sBP] : null;
       if (ref < this.nBase) {
@@ -737,6 +805,9 @@
       } else {
         const lr = this.local[ref - this.nBase];
         if (!lr) return 0;
+        const isPub = !!lr.pub;
+        const pubVals = isPub && Array.isArray(lr.pubValues) ? lr.pubValues : null;
+        const ed = isPub ? Object.assign({}, this.pubEdits.get(lr.pubIndex) || {}) : null;
         const oldCross = crossCols ? crossCols.map((cc) => lr.values[cc] == null ? "" : String(lr.values[cc])) : null;
         const nv = new Array(nCols);
         for (let c = 0; c < nCols; c++) {
@@ -746,6 +817,15 @@
           }
           nv[c] = newValues[c] == null ? "" : String(newValues[c]);
           if (nv[c] !== lr.values[c]) changed++;
+          if (isPub) {
+            const baseVal = pubVals && pubVals[c] != null ? String(pubVals[c]) : "";
+            const had = Object.prototype.hasOwnProperty.call(ed, c);
+            if (nv[c] === baseVal) {
+              if (had) delete ed[c];
+            } else {
+              ed[c] = nv[c];
+            }
+          }
         }
         let crossChanged = false;
         if (crossCols && changed > 0) {
@@ -758,7 +838,18 @@
         lr.values = nv;
         const n0 = Number(nv[0]);
         if (Number.isFinite(n0) && this._nextIndex != null && n0 >= this._nextIndex) this._nextIndex = n0 + 1;
-        if (this.db) {
+        if (isPub) {
+          const hasEd = ed && Object.keys(ed).length > 0;
+          if (hasEd) this.pubEdits.set(lr.pubIndex, ed);
+          else this.pubEdits.delete(lr.pubIndex);
+          if (this.db) {
+            const tx = this.db.transaction(STORE_EDITS, "readwrite");
+            const key = "pub:" + lr.pubIndex;
+            if (hasEd) tx.objectStore(STORE_EDITS).put({ k: key, cols: ed });
+            else tx.objectStore(STORE_EDITS).delete(key);
+            await txDone(tx);
+          }
+        } else if (this.db) {
           const tx = this.db.transaction(STORE_ROWS, "readwrite");
           tx.objectStore(STORE_ROWS).put({ id: lr.id, values: nv });
           await txDone(tx);
@@ -768,7 +859,7 @@
           if (crossChanged) this.formulas.refreshLookups(this);
         }
         if (crossChanged) await this._persistLocalRange(0, this.local.length);
-        else if (changed > 0) await this._persistLocalRange(ref - this.nBase, ref - this.nBase + 1);
+        else if (!isPub && changed > 0) await this._persistLocalRange(ref - this.nBase, ref - this.nBase + 1);
       }
       return changed;
     }
@@ -805,8 +896,27 @@
       return true;
     }
 
+    /* After a successful publish, fold local overrides on published added rows
+     * into their shared base values so Reset / reload keeps the published edits. */
+    commitPublishedEdits() {
+      for (const lr of this.local) {
+        if (!lr.pub) continue;
+        const ed = this.pubEdits.get(lr.pubIndex);
+        if (!ed) continue;
+        const pv = Array.isArray(lr.pubValues) ? lr.pubValues.slice() : [];
+        for (const ck of Object.keys(ed)) {
+          const c = Number(ck);
+          if (!Number.isInteger(c) || c < 0 || c >= this.cols.length) continue;
+          pv[c] = ed[ck] == null ? "" : String(ed[ck]);
+        }
+        lr.pubValues = pv;
+      }
+      this.pubEdits.clear();
+    }
+
     /* Bulk delete (used by Remove Duplicates). Skips already-deleted and
-     * published read-only rows. Base deletions are batched in IndexedDB. */
+     * published rows (published rows may be edited but never deleted). Base
+     * deletions are batched in IndexedDB. */
     async deleteRows(refs) {
       if (!Array.isArray(refs) || !refs.length) return { deleted: 0, skipped: 0 };
       const baseDel = [];
@@ -875,9 +985,14 @@
 
     async resetLocal() {
       this.edits.clear();
+      this.pubEdits.clear();
       this.deleted.clear();
-      // Published added rows are shared, read-only additions — keep them in memory.
+      // Published added rows are shared — keep them in memory and restore their
+      // published values (discard local overrides).
       this.local = this.local.filter((r) => r.pub);
+      for (const lr of this.local) {
+        if (lr.pub && Array.isArray(lr.pubValues)) lr.values = lr.pubValues.slice();
+      }
       this.nextLocalId = 1;
       this._nextIndex = null;
       this._tokCache.clear();
