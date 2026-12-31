@@ -1,6 +1,6 @@
 /* Hub PN Manager — Leopards Bulk Reports fetch (Column C · cn,).
  * Sends Column C values to https://leopardsweb.com/leop/CMS/CodReports in
- * chunks (default 45,000) using the two captured Current Status (type=5)
+ * chunks (default 40,000) using the two captured Current Status (type=5)
  * request templates:
  *   Type 4 (MIS off): type=5, slidervalue=false
  *   Type 5 (MIS on):  type=5, slidervalue=true + slidervalue=false
@@ -18,7 +18,7 @@
   var PORTAL_LOGIN_URL = "https://leopardsweb.com/leop/";
   var INDEX_URL = "https://leopardsweb.com/leop/CMS/CodReports/Index";
   var LOGIN_STORAGE_KEY = "hubpn_leopards_login_v1";
-  var MAX_CHUNK = 45000;
+  var MAX_CHUNK = 40000;
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   var state = {
@@ -1011,6 +1011,23 @@ function Decode-B64([string]$b64) {
   return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b64))
 }
 
+function Invoke-CurlText([string[]]$curlArgs) {
+  $oldEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $out = @()
+  $code = 0
+  try {
+    $out = & curl.exe @curlArgs 2>$null
+    if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
+  } catch {
+    $out = @($_.Exception.Message)
+    $code = 1
+  } finally {
+    $ErrorActionPreference = $oldEap
+  }
+  return @{ output = (($out | Out-String).Trim()); exit = [int]$code }
+}
+
 function Test-LoginPage([string]$html) {
   if (-not $html) { return $false }
   return ($html -match 'id="myForm"') -and ($html -match 'name="Password"')
@@ -1177,9 +1194,9 @@ function Invoke-PortalLogin([string]$email, [string]$password, [string]$jar, [st
   $indexFile = Join-Path $workDir 'index.html'
 
   $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $loginHtmlFile, '-w', '%{http_code}', $loginUrl)
-  $codeOut = & curl.exe @curlArgs 2>$null
-  $curlExit = $LASTEXITCODE
-  $code = (($codeOut | Out-String).Trim())
+  $curlRes = Invoke-CurlText $curlArgs
+  $code = [string]$curlRes.output
+  $curlExit = [int]$curlRes.exit
   if ($curlExit -ne 0 -or $code -notmatch '^2\d\d$') {
     $result.error = 'Leopards login page open nahi hua (HTTP ' + $code + ', curl exit ' + $curlExit + '). Internet check karein.'
     return $result
@@ -1201,8 +1218,8 @@ function Invoke-PortalLogin([string]$email, [string]$password, [string]$jar, [st
     '--data-urlencode', ('Password=' + $password),
     '--data-urlencode', 'slidervalue=false',
     $loginUrl)
-  $codeOut = & curl.exe @curlArgs 2>$null
-  $curlExit = $LASTEXITCODE
+  $curlRes = Invoke-CurlText $curlArgs
+  $curlExit = [int]$curlRes.exit
   if ($curlExit -ne 0) {
     $result.error = 'Login request fail (curl exit ' + $curlExit + '). Internet check karein.'
     return $result
@@ -1217,8 +1234,8 @@ function Invoke-PortalLogin([string]$email, [string]$password, [string]$jar, [st
   }
 
   $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $indexFile, '-w', '%{http_code}', $indexUrl)
-  $codeOut = & curl.exe @curlArgs 2>$null
-  $curlExit = $LASTEXITCODE
+  $curlRes = Invoke-CurlText $curlArgs
+  $curlExit = [int]$curlRes.exit
   $indexHtml = ''
   if (Test-Path -LiteralPath $indexFile) { $indexHtml = [System.IO.File]::ReadAllText($indexFile) }
   if (Test-LoginPage $indexHtml) {
@@ -1233,7 +1250,7 @@ function Invoke-PortalLogin([string]$email, [string]$password, [string]$jar, [st
     '-H', 'X-Requested-With: XMLHttpRequest',
     '-H', 'Accept: application/json, text/javascript, */*; q=0.01',
     '-o', $ticketsResp, '-w', '%{http_code}', $ticketsUrl)
-  $codeOut = & curl.exe @curlArgs 2>$null
+  $curlRes = Invoke-CurlText $curlArgs
   $ticketsText = ''
   if (Test-Path -LiteralPath $ticketsResp) { $ticketsText = [System.IO.File]::ReadAllText($ticketsResp) }
   if (Test-LoginPage $ticketsText) {
@@ -1338,15 +1355,32 @@ try {
       $resp = Join-Path $script:workDir 'response.bin'
       if (Test-Path -LiteralPath $hdr) { Remove-Item -LiteralPath $hdr -Force }
       if (Test-Path -LiteralPath $resp) { Remove-Item -LiteralPath $resp -Force }
-      $curlArgs = @('-sS', '-L', '--max-time', '180', '-b', $jar, '-c', $jar, '-D', $hdr, '-o', $resp, '-w', '%{http_code}',
-        '-F', ('cnsStr=<' + $chunkFiles[$ci]))
-      foreach ($sl in @($t.slidervalues)) {
-        $curlArgs += @('-F', ('slidervalue=' + [string]$sl))
+      $maxAttempts = 2
+      $curlExit = 1
+      $code = ''
+      $attempt = 0
+      while ($attempt -lt $maxAttempts) {
+        $attempt++
+        if (Test-Path -LiteralPath $hdr) { Remove-Item -LiteralPath $hdr -Force }
+        if (Test-Path -LiteralPath $resp) { Remove-Item -LiteralPath $resp -Force }
+        $curlArgs = @('-sS', '-L', '--max-time', '600', '-b', $jar, '-c', $jar, '-D', $hdr, '-o', $resp, '-w', '%{http_code}',
+          '-F', ('cnsStr=<' + $chunkFiles[$ci]))
+        foreach ($sl in @($t.slidervalues)) {
+          $curlArgs += @('-F', ('slidervalue=' + [string]$sl))
+        }
+        $curlArgs += @('-F', ('type=' + $type), '-F', ('from=' + $fromDate), '-F', ('to=' + $toDate), '-F', 'city=', '-F', ('file=@' + $emptyFile + ';filename='), '-F', 'city2=', $apiUrl)
+        $curlRes = Invoke-CurlText $curlArgs
+        $curlExit = [int]$curlRes.exit
+        $code = ([string]$curlRes.output).Trim()
+        if ($curlExit -eq 0 -and $code -match '^2\d\d$') { break }
+        $transient = ($curlExit -in @(18, 28, 52, 56)) -or ($code -match '^5\d\d$')
+        if ($transient -and $attempt -lt $maxAttempts) {
+          Write-Host (' retry (HTTP ' + $code + ', curl ' + $curlExit + ')...') -NoNewline -ForegroundColor Yellow
+          Start-Sleep -Seconds 5
+          continue
+        }
+        break
       }
-      $curlArgs += @('-F', ('type=' + $type), '-F', ('from=' + $fromDate), '-F', ('to=' + $toDate), '-F', 'city=', '-F', ('file=@' + $emptyFile + ';filename='), '-F', 'city2=', $apiUrl)
-      $codeOut = & curl.exe @curlArgs 2>$null
-      $curlExit = $LASTEXITCODE
-      $code = (($codeOut | Out-String).Trim())
       if ($curlExit -ne 0 -or $code -notmatch '^2\d\d$') {
         $fail++
         Write-Host (' FAILED (HTTP ' + $code + ', curl ' + $curlExit + ')') -ForegroundColor Red
