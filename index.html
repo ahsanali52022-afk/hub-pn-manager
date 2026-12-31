@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=25" />
+  <link rel="stylesheet" href="css/style.css?v=26" />
 </head>
 <body>
   <header class="topbar">
@@ -420,7 +420,7 @@
             <li><strong>Dashboard</strong> tab - poori <code>all</code> sheet ka live dashboard: KPI cards (shipments, unique CNs, total amount, deposit, average, tracked), status donut, monthly trend (Shipments / Amount), <strong>INPROCESS COD DATA</strong> pivot table (Excel format: <code>Count of cn</code>, Row Labels = main station BB, Jan-2026..Dec-2026 months, in-process statuses AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, (blank), #N/A, Grand Total; default Year 2026, dashboard filters ke sath live update; kisi bhi number, row label ya Grand Total par click karne par us ke underlying rows ek drill-down modal me khulte hain — paging aur CSV download ke sath; drill-down report me <code>clarence</code> (AQ), <code>Remark a</code> (AR) aur <code>clarence end</code> (AS) columns par click kar ke values seedha inline edit karein — Enter = save, Esc = cancel, aur change table + dashboard dono me live update hota hai), top origins, destinations, ageing buckets, brands, couriers, status details table aur data completeness/fill rates. Dashboard par <strong>multi-select full filters</strong> (search all columns, status, origin, destination, pick month, year, TYPE, brand, ageing bucket, pick date range, amount range, aur <strong>All-column filters</strong> — kisi bhi 71 columns par multi-select values; ek column me multiple values OR, alag columns AND) lagte hain aur har KPI/chart/table filtered data par update hota hai. Local add/edit/delete bhi shamil hote hain. <strong>Dashboard ki har value clickable hai</strong> — KPI cards, status donut slices/legend, monthly chart bars/labels, top origins / destinations / brands / couriers, ageing buckets, status details rows, fill rates, data overview facts aur pivot — click karne par us value ke matching rows usi drill-down modal me khulte hain (dashboard filters applied, paging, CSV download, aur <code>clarence</code> / <code>Remark a</code> / <code>clarence end</code> inline edit; published rows read-only).</li>
             <li><strong>Last Activity</strong> tab - <strong>SHIPMENTS NOT LIVE OVER THEN 03 DAYS</strong> pivot ab <code>all</code> sheet database se live calculate hota hai (source: <code>all.bin.gz</code> + local add / edit / delete + published overlay; koi static pivot data nahi). Excel pivot format: <code>Count of cn</code>, Row Labels = Column BB main station (blank / #N/A hidden), Column Labels = Column AI l.a rang (<code>4 Days, 5 Days, 6  Days, 7 Days, 8 Days, 9- 10 Days, 11- 13 Days, 14- 15 Days, 15 Days Plus, #N/A</code>), Grand Total. Status <code>CL</code> (closed) aur 0–3 days buckets exclude hain. <strong>Full filters</strong> (Dashboard jaise): search all columns, Status, Origin, Destination, Pick Month, Year, TYPE, Brand, Ageing bucket, Pick Date from/to, Amount min/max, aur <strong>All-column filters</strong> (kisi bhi 71 columns par multi-select values; ek column me multiple values OR, alag columns AND) — pivot, drill-down aur Export CSV sab filtered data par update hote hain; active filter chips removable hain aur Clear filters sab reset karta hai. Station search box se stations filter karein (Grand Total visible stations ke mutabiq update hota hai) aur Export CSV se current pivot download karein. Kisi bhi station, bucket cell ya Grand Total par click karne se underlying live rows usi drill-down modal me khulte hain (status, Last Activity, l.a rang, clarence / Remark a / clarence end inline edit, paging + CSV download; published rows read-only). Local edits / add / delete aur reset par pivot foran live update hota hai.</li>
             <li><strong>Logistics COD</strong> tab - Cash on Delivery ke tamam live reports aur tables: 8 KPI cards (Total COD Shipments, Total COD Amount, Deposit Received, Outstanding COD, Collection %, Avg COD / Shipment, Delivered DV, Deposit Rows), <strong>COD Pivot (Main Station × Pick Month)</strong> with COD Amount / Deposit / Outstanding / Shipments toggle, Station-wise COD Summary, Monthly COD Report, Status-wise COD Summary, Brand-wise COD Summary, Ageing-wise COD Summary, Top Origins / Destinations / Couriers, aur Top Outstanding COD Stations. COD Amount = Column K <code>Amount</code>, Deposit Received = Column L <code>Deposit Received</code>, Outstanding = Amount − Deposit, Collection % = Deposit ÷ COD. <strong>Full filters</strong> (Dashboard jaise): search all columns, Status, Origin, Destination, Pick Month, Year, TYPE, Brand, Ageing bucket, Pick Date from/to, COD Amount min/max, aur All-column filters — sab KPI / pivot / tables / drill-down / CSV par apply hote hain; active filter chips removable aur Clear filters sab reset karta hai. Har KPI, pivot cell / row / Grand Total, aur table cell clickable hai — click karne par underlying live rows usi drill-down modal me khulte hain (paging, CSV download, <code>clarence</code> / <code>Remark a</code> / <code>clarence end</code> inline edit; published rows read-only). Har table aur pivot ka apna <strong>Export CSV</strong> button hai. Local edits / add / delete aur reset par reports foran live update hoti hain.</li>
-            <li><strong>Leopards Bulk Fetch</strong> button (Table toolbar + Logistics COD tab) — Column <code>C · cn,</code> ki values ko <strong>45,000</strong> ke chunks me <code>POST https://leopardsweb.com/leop/CMS/CodReports</code> par bhejta hai. Do request templates: <strong>Type 4</strong> (<code>slidervalue=false</code>) aur <strong>Type 5</strong> (<code>slidervalue=true</code> + <code>slidervalue=false</code>), same fields (<code>cnsStr</code>, <code>slidervalue</code>, <code>type</code>, <code>from</code>, <code>to</code>, <code>city</code>, <code>file</code>, <code>city2</code>). Scope (all live rows / current filtered rows), chunk size (default 45,000), from/to date (default aaj, format <code>31-Dec-2026</code>), type checkboxes aur auto-download options hain; progress, per-request status/download links aur Stop button bhi. Modal me <strong>Login (User &amp; Password)</strong> tab bhi hai: Leopards Email/Password enter karke <strong>Download Auto-Login Runner (.js)</strong> banayein — Leopards ERP tab me run karne par script pehle portal login karti hai (already logged in ho to skip) aur phir requests bhejti hai; credentials sirf us downloaded script me hote hain (remember checkbox checked ho to localStorage me, warna sirf memory me) aur kabhi publish/upload nahi hote. Normal <strong>Download Leopards Runner (.js)</strong> bina credentials ke banti hai aur zaroorat par runner panel me login form dikhati hai. Leopards server CORS allow nahi karta, is liye direct Send Requests ki jagah runner script same-origin session ke sath requests bhejti hai aur responses download karti hai.</li>
+            <li><strong>Leopards Bulk Fetch</strong> button (Table toolbar + Logistics COD tab) — Column <code>C · cn,</code> ki values ko <strong>45,000</strong> ke chunks me <code>POST https://leopardsweb.com/leop/CMS/CodReports</code> par bhejta hai. Do request templates: <strong>Type 4</strong> (<code>slidervalue=false</code>) aur <strong>Type 5</strong> (<code>slidervalue=true</code> + <code>slidervalue=false</code>), same fields (<code>cnsStr</code>, <code>slidervalue</code>, <code>type</code>, <code>from</code>, <code>to</code>, <code>city</code>, <code>file</code>, <code>city2</code>). Scope (all live rows / current filtered rows), chunk size (default 45,000; Leopards page par CNs Limit 40,000 likha hai — error aaye to 40,000 ya kam karein), from/to date (default aaj, format <code>31-Dec-2026</code>), type checkboxes aur auto-download options hain. <strong>Leopards server CORS allow nahi karta</strong> aur login session <code>leopardsweb.com</code> par hota hai, is liye GitHub Pages par direct <strong>Send Requests</strong> hamesha <code>Failed to fetch</code> deta hai (chahe portal me login ho) — is liye woh button GitHub Pages par hide kar diya gaya hai. Working tareeqa: <strong>Download Runner (.js)</strong> (ya <strong>Login (User &amp; Password)</strong> tab se Email/Password ke sath <strong>Download Auto-Login Runner (.js)</strong>) lein aur Leopards portal tab me <strong>F12 → Sources → Snippets → + New snippet</strong> me paste kar ke <strong>Ctrl+Enter</strong> dabayein. Runner pehle portal login karegi (Auto-Login embedded credentials se; manual runner panel me poochhegi; already logged in ho to skip) aur phir same-origin session ke sath requests bhej kar responses download karegi. Agar server Excel ke bajaye HTML <em>“No Record Found”</em> de to runner usay empty/warning dikhata hai, junk HTML file download nahi karta. Login credentials kabhi publish/upload nahi hote — sirf downloaded runner file me (remember checkbox checked ho to us browser ke localStorage me) rehte hain.</li>
             <li>Data static files se load hota hai (GitHub Pages) - koi server ya login required nahi.</li>
           </ul>
         </article>
@@ -1041,6 +1041,16 @@
         <button class="icon-btn" id="leopardsClose" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
+        <div class="lf-cors-banner" id="leopardsCorsBanner" hidden>
+          <div class="lf-cors-title">⚠️ “Failed to fetch” / CORS error ka matlab: login nahi, ye GitHub Pages se direct request ka block hai</div>
+          <div>Leopards server cross-origin requests allow nahi karta, is liye portal me login hone ke bawajood <strong>Send Requests</strong> yahan se kaam nahi karta (is liye woh button GitHub Pages par hide hai). Sahi tareeqa:</div>
+          <ol>
+            <li>Neeche <strong>⇩ Download Runner (.js)</strong> dabayein — ya password ke sath automatic login ke liye <strong>🔐 Login (User &amp; Password)</strong> tab se <strong>Download Auto-Login Runner (.js)</strong> lein.</li>
+            <li>Leopards portal tab kholein: <a href="https://leopardsweb.com/leop/" target="_blank" rel="noopener">https://leopardsweb.com/leop/</a> (pehle se login hona zaroori nahi — runner khud login karegi ya poochhegi).</li>
+            <li>Us tab me <strong>F12 → Sources → Snippets → + New snippet</strong> kholein, downloaded <code>.js</code> file ka poora content paste karein aur <strong>Ctrl+Enter</strong> dabayein. (Console me paste karna ho to Chrome pehle <code>allow pasting</code> type karwata hai.)</li>
+            <li>Runner requests bhej kar files download karega — browser <strong>“Download multiple files”</strong> poochhe to <strong>Allow</strong> karein.</li>
+          </ol>
+        </div>
         <div class="lf-tabs" role="tablist" aria-label="Leopards Bulk Fetch options">
           <button type="button" class="lf-tab active" id="leopardsTabFetch" data-leopards-tab="fetch" role="tab" aria-selected="true" aria-controls="leopardsPanelFetch">⇄ Bulk Fetch</button>
           <button type="button" class="lf-tab" id="leopardsTabLogin" data-leopards-tab="login" role="tab" aria-selected="false" aria-controls="leopardsPanelLogin">🔐 Login (User &amp; Password)</button>
@@ -1071,7 +1081,7 @@
             <label class="check"><input type="checkbox" id="leopardsAutoDownload" checked /> <span>Response aane par file foran download karein</span></label>
           </div>
           <p class="muted lf-note" id="leopardsNote">
-            <strong>Note:</strong> Leopards ERP server cross-origin requests allow nahi karta (CORS) aur login session <code>leopardsweb.com</code> par hota hai. Is liye direct <strong>Send Requests</strong> GitHub Pages se browser block kar sakta hai. Us surat me <strong>Download Leopards Runner (.js)</strong> button se script lein aur Leopards ERP tab me DevTools → Console/Snippets me chalayein — runner pehle portal login karega (agar zaroorat ho to Email/Password poochhega) aur phir wahi requests same-origin session ke sath bhejega. <strong>Login (User &amp; Password)</strong> tab se credentials ke sath Auto-Login Runner bhi bana sakte hain.
+            <strong>Note:</strong> Leopards ERP server cross-origin requests allow nahi karta (CORS) aur login session <code>leopardsweb.com</code> par hota hai. Is liye GitHub Pages par direct <strong>Send Requests</strong> hamesha <code>Failed to fetch</code> deta hai — chahe portal me login ho. <strong>Download Runner (.js)</strong> se script lein aur Leopards portal tab me <strong>F12 → Sources → Snippets</strong> me chalayein — runner portal login khud karegi (ya Email/Password poochhegi) aur phir requests same-origin session ke sath bhej kar files download karegi. <strong>Login (User &amp; Password)</strong> tab se credentials ke sath Auto-Login Runner bhi ban sakti hai. Leopards Bulk Reports page par <strong>CNs Limit 40,000</strong> likha hai — agar 45,000 chunk par server error aaye to chunk size 40,000 ya kam kar dein.
             <a href="https://leopardsweb.com/leop/CMS/CodReports/Index" target="_blank" rel="noopener">Leopards Bulk Reports page ↗</a>
           </p>
           <div id="leopardsProgressWrap" hidden>
@@ -1090,8 +1100,8 @@
           <div class="publish-summary" id="leopardsLoginSummary"></div>
           <div class="lf-login-card">
             <div class="form-grid lf-login-grid">
-              <label>Leopards Email / Username
-                <input type="email" id="leopardsLoginEmail" class="input input-sm" placeholder="apna.email@example.com" autocomplete="username" spellcheck="false" />
+              <label>Leopards Email Address <span class="muted">(portal login email — username nahi)</span>
+                <input type="email" id="leopardsLoginEmail" class="input input-sm" placeholder="name@company.com" autocomplete="username" spellcheck="false" />
               </label>
               <label>Password
                 <div class="lf-pw-wrap">
@@ -1102,14 +1112,14 @@
             </div>
             <label class="check lf-remember"><input type="checkbox" id="leopardsLoginRemember" /> <span>Email &amp; password is device par yaad rakhein <span class="muted">(localStorage — sirf is browser me plain text; public/shared PC par unchecked rakhein)</span></span></label>
             <p class="muted lf-note lf-login-note">
-              Leopards portal login <code>POST https://leopardsweb.com/leop/</code> par hota hai (fields: <code>Email</code>, <code>Password</code>, <code>__RequestVerificationToken</code>, <code>slidervalue</code>). GitHub Pages se cross-origin login CORS ki wajah se block hai, is liye ye tab credentials ko <strong>Auto-Login Runner</strong> script me deta hai: us script ko Leopards ERP tab me DevTools → Console/Snippets me chalane par wo pehle portal me login karega (already logged in ho to skip) aur phir <strong>Bulk Fetch</strong> tab ke current options (scope, chunk size, date, Type 4/5) ke mutabiq requests bhejega. Credentials hamari site ya <code>published.json</code> par kabhi upload nahi hote — sirf Leopards login par jate hain.
+              Leopards portal login <code>POST https://leopardsweb.com/leop/</code> par hota hai (fields: <code>Email</code>, <code>Password</code>, <code>__RequestVerificationToken</code>, <code>slidervalue</code>) — is liye portal me registered <strong>Email Address</strong> likhein (username nahi). GitHub Pages se direct login CORS ki wajah se block hai, is liye ye tab credentials ko <strong>Auto-Login Runner</strong> script me deta hai. <strong>Steps:</strong> yahan Email &amp; Password likh kar <strong>Download Auto-Login Runner (.js)</strong> dabayein → <a href="https://leopardsweb.com/leop/" target="_blank" rel="noopener">https://leopardsweb.com/leop/</a> tab kholein → <strong>F12 → Sources → Snippets → + New snippet</strong> → file ka poora content paste → <strong>Ctrl+Enter</strong>. Script pehle portal login karegi (already logged in ho to skip) aur phir <strong>Bulk Fetch</strong> tab ke current options (scope, chunk size, date, Type 4/5) ke mutabiq requests bhejegi. Agar email/password ghalat hua to runner panel me error aayega aur wahan dobara enter karke <strong>Login &amp; Send</strong> kar sakte hain. Credentials hamari site ya <code>published.json</code> par kabhi upload nahi hote — sirf Leopards login par jate hain.
             </p>
             <p class="lf-warn-box">
               <strong>Dhyan rakhein:</strong> Auto-Login Runner file ke andar aap ka password likha hota hai. File ko mehfooz jagah rakhein, kisi ke sath share na karein aur kaam poora hone ke baad delete kar dein. Password bhool jane par yahan dobara enter karke nayi runner bana lein.
             </p>
             <div class="lf-login-actions">
               <button type="button" class="btn btn-primary" id="leopardsAutoRunnerBtn" title="Leopards Email/Password ke sath auto-login runner download karein">⇩ Download Auto-Login Runner (.js)</button>
-              <a class="lf-open-link" href="https://leopardsweb.com/leop/" target="_blank" rel="noopener">Manual login: Leopards portal ↗</a>
+              <a class="lf-open-link" href="https://leopardsweb.com/leop/" target="_blank" rel="noopener">Leopards portal kholein ↗</a>
             </div>
           </div>
           <div id="leopardsLoginMsg" class="msg"></div>
@@ -1128,14 +1138,14 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=25"></script>
-  <script src="js/formulas.js?v=25"></script>
-  <script src="js/last_activity.js?v=25"></script>
-  <script src="js/logistics_cod.js?v=25"></script>
-  <script src="js/multiselect.js?v=25"></script>
-  <script src="js/publish.js?v=25"></script>
-  <script src="js/app.js?v=25"></script>
-  <script src="js/dashboard.js?v=25"></script>
-  <script src="js/leopards_fetch.js?v=25"></script>
+  <script src="js/engine.js?v=26"></script>
+  <script src="js/formulas.js?v=26"></script>
+  <script src="js/last_activity.js?v=26"></script>
+  <script src="js/logistics_cod.js?v=26"></script>
+  <script src="js/multiselect.js?v=26"></script>
+  <script src="js/publish.js?v=26"></script>
+  <script src="js/app.js?v=26"></script>
+  <script src="js/dashboard.js?v=26"></script>
+  <script src="js/leopards_fetch.js?v=26"></script>
 </body>
 </html>

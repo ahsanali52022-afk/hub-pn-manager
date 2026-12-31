@@ -72,6 +72,26 @@
     return pad2(Number(m[3])) + "-" + MONTHS[mi] + "-" + m[1];
   }
 
+  function isLeopardsOrigin() {
+    return /(^|\.)leopardsweb\.com$/i.test(location.hostname || "");
+  }
+
+  function looksLikeEmail(s) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || "").trim());
+  }
+
+  function serverMessage(html) {
+    var s = String(html || "");
+    var m = /class="alert[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(s);
+    if (m) {
+      var v = m[1].split(/<button/i)[0].replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+      if (v) return v;
+    }
+    if (/No Record Found/i.test(s)) return "No Record Found";
+    var t = /<title>([\s\S]*?)<\/title>/i.exec(s);
+    return t ? t[1].replace(/\s+/g, " ").trim() : "HTML response";
+  }
+
   function colCIndex() {
     var eng = window.hubpnEngine;
     if (!eng || !eng.cols || !eng.cols.length) return -1;
@@ -452,6 +472,10 @@
 
   async function runRequests() {
     if (state.running) return;
+    if (!isLeopardsOrigin()) {
+      setMsg("Direct Send Requests GitHub Pages par CORS ki wajah se block hai (portal me login hone ke bawajood 'Failed to fetch' aata hai). Neeche 'Download Runner (.js)' lein aur Leopards portal tab me F12 → Sources → Snippets me chalayein.", "err");
+      return;
+    }
     var opts = readOptions();
     if (!opts.types.length) {
       setMsg("Kam az kam ek request type (Type 4 ya Type 5) select karein.", "err");
@@ -524,7 +548,9 @@
           r.size = blob.size;
           r.contentType = ct;
           var preview = "";
-          if (/text\/html|text\/plain|json|xml/i.test(ct)) {
+          if (/text\/html/i.test(ct)) {
+            try { preview = await blob.text(); } catch (e) { preview = ""; }
+          } else if (/text\/plain|json|xml/i.test(ct)) {
             try { preview = await blob.slice(0, 1500).text(); } catch (e) { preview = ""; }
           }
           r.preview = preview;
@@ -542,6 +568,9 @@
               state.results[j].detail = "Login page redirect — baqi requests skip.";
             }
             break;
+          } else if (/text\/html/i.test(ct)) {
+            r.status = "warn";
+            r.detail = "Leopards: " + (serverMessage(preview) || "HTML response (file nahi)");
           } else {
             r.fileName = responseFilename(r.req, cd, ct);
             r.blob = blob;
@@ -667,7 +696,7 @@
     return [
       "/* Leopards Bulk Runner — Hub PN Manager generated script.",
       " * 1) https://leopardsweb.com/leop/ par ye tab kholein (pehle se login hona zaroori nahi).",
-      " * 2) DevTools (F12) -> Console ya Sources -> Snippets me is file ka content paste karke run karein.",
+      " * 2) DevTools (F12) -> Sources -> Snippets -> + New snippet me is file ka poora content paste karke Ctrl+Enter dabayein (Console me paste karna ho to Chrome 'allow pasting' maang sakta hai).",
       hasCreds
         ? " * 3) Script me Email/Password embedded hain — pehle auto-login karegi, phir requests bhejegi."
         : " * 3) Agar login nahi hain to script apne panel me Email/Password poochhegi, phir requests bhejegi.",
@@ -740,6 +769,17 @@
       "    if (!m) return \"\";",
       "    return m[1].replace(/<[^>]+>/g, \"\").replace(/&amp;/g, \"&\").replace(/\\s+/g, \" \").trim();",
       "  }",
+      "  function serverMessage(html) {",
+      "    var s = String(html || \"\");",
+      "    var m = /class=\"alert[^\"]*\"[^>]*>([\\s\\S]*?)<\\/div>/i.exec(s);",
+      "    if (m) {",
+      "      var v = m[1].split(/<button/i)[0].replace(/<[^>]+>/g, \" \").replace(/&amp;/g, \"&\").replace(/\\s+/g, \" \").trim();",
+      "      if (v) return v;",
+      "    }",
+      "    if (/No Record Found/i.test(s)) return \"No Record Found\";",
+      "    var t = /<title>([\\s\\S]*?)<\\/title>/i.exec(s);",
+      "    return t ? t[1].replace(/\\s+/g, \" \").trim() : \"HTML response\";",
+      "  }",
       "  async function portalLogin(email, password) {",
       "    var page = await fetch(LOGIN_URL, { credentials: \"include\" });",
       "    var html = await page.text();",
@@ -776,7 +816,7 @@
       "      '<div style=\"height:6px;background:rgba(255,255,255,.16);border-radius:999px;overflow:hidden;margin-bottom:10px;\"><div id=\"lf-runner-bar\" style=\"height:100%;width:0%;background:#22c55e;transition:width .2s;\"></div></div>' +",
       "      '<div id=\"lf-runner-login\" style=\"display:none;margin-bottom:10px;\">' +",
       "        '<div id=\"lf-runner-login-err\" style=\"color:#fca5a5;font-size:12px;margin-bottom:6px;\"></div>' +",
-      "        '<input id=\"lf-runner-email\" type=\"email\" placeholder=\"Leopards Email\" autocomplete=\"username\" style=\"width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;margin-bottom:6px;font-size:12.5px;\" />' +",
+      "        '<input id=\"lf-runner-email\" type=\"email\" placeholder=\"Leopards Email Address\" autocomplete=\"username\" style=\"width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;margin-bottom:6px;font-size:12.5px;\" />' +",
       "        '<input id=\"lf-runner-pass\" type=\"password\" placeholder=\"Password\" autocomplete=\"current-password\" style=\"width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;margin-bottom:6px;font-size:12.5px;\" />' +",
       "        '<button id=\"lf-runner-loginbtn\" type=\"button\" style=\"width:100%;background:#e6a800;color:#111;border:0;border-radius:8px;padding:7px 10px;font-weight:800;cursor:pointer;margin-bottom:10px;\">Login &amp; Send</button>' +",
       "      '</div>' +",
@@ -811,6 +851,7 @@
       "          if (stopped) { resolve(false); return; }",
       "          var em = emailInput.value.trim(), pw = passInput.value;",
       "          if (!em || !pw) { loginErr.textContent = \"Email aur password dono likhein.\"; return; }",
+      "          if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(em)) { loginErr.textContent = \"Leopards Email Address sahi likhein (username nahi, jaise name@company.com).\"; return; }",
       "          loginBtn.disabled = true;",
       "          loginErr.textContent = \"\";",
       "          statusEl.textContent = \"Leopards portal login ho raha hai…\";",
@@ -834,11 +875,15 @@
       "    var loggedIn = await checkLoggedIn();",
       "    var loginReason = \"\";",
       "    if (!loggedIn && CREDS && CREDS.email && CREDS.password) {",
-      "      statusEl.textContent = \"Leopards portal auto-login ho raha hai…\";",
-      "      try { await portalLogin(CREDS.email, CREDS.password); }",
-      "      catch (err) { loginReason = \"Auto-login fail: \" + (err && err.message ? err.message : err); }",
-      "      loggedIn = await checkLoggedIn();",
-      "      if (loggedIn) { loginReason = \"\"; statusEl.textContent = \"Auto-login successful ✓\"; }",
+      "      if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(CREDS.email)) {",
+      "        loginReason = \"Auto-login fail: Email Address sahi nahi (username nahi, jaise name@company.com).\";",
+      "      } else {",
+      "        statusEl.textContent = \"Leopards portal auto-login ho raha hai…\";",
+      "        try { await portalLogin(CREDS.email, CREDS.password); }",
+      "        catch (err) { loginReason = \"Auto-login fail: \" + (err && err.message ? err.message : err); }",
+      "        loggedIn = await checkLoggedIn();",
+      "        if (loggedIn) { loginReason = \"\"; statusEl.textContent = \"Auto-login successful ✓\"; }",
+      "      }",
       "    }",
       "    if (!loggedIn && !stopped) {",
       "      var loginOk = await askLogin(loginReason);",
@@ -851,7 +896,7 @@
       "        requests.push({ cnsStr: chunks[ci], count: META.counts[ci], chunkNo: ci + 1, chunkCount: chunks.length, type: META.types[ti].type, slidervalues: META.types[ti].slidervalues, typeLabel: META.types[ti].label });",
       "      }",
       "    }",
-      "    var ok = 0, fail = 0, loginBlocked = false;",
+      "    var ok = 0, fail = 0, empty = 0, loginBlocked = false;",
       "    for (var i = 0; i < requests.length; i++) {",
       "      if (stopped) break;",
       "      var req = requests[i];",
@@ -876,8 +921,11 @@
       "          var ct = res.headers.get(\"content-type\") || \"\";",
       "          var cd = res.headers.get(\"content-disposition\") || \"\";",
       "          var preview = \"\";",
-      "          if (/text\\/html|text\\/plain|json|xml/i.test(ct)) {",
-      "            try { preview = await blob.slice(0, 1500).text(); } catch (e) {}",
+      "          var isHtml = /text\\/html/i.test(ct);",
+      "          if (isHtml) {",
+      "            try { preview = await blob.text(); } catch (e) { preview = \"\"; }",
+      "          } else if (/text\\/plain|json|xml/i.test(ct)) {",
+      "            try { preview = await blob.slice(0, 1500).text(); } catch (e) { preview = \"\"; }",
       "          }",
       "          var loginRedirect = (res.redirected && !/CodReports/i.test(res.url || \"\")) || (/Sign\\s*In/i.test(preview) && /<form/i.test(preview) && !/\\bCN\\b|Consignment|CodReports/i.test(preview));",
       "          if (loginRedirect) {",
@@ -887,32 +935,37 @@
       "            loginBlocked = true;",
       "            console.warn(\"Leopards Bulk Fetch: login redirect — sign in karein.\");",
       "            break;",
+      "          } else if (isHtml) {",
+      "            empty++;",
+      "            var srvMsg = serverMessage(preview);",
+      "            console.warn(\"Leopards Bulk Fetch: empty/warning \" + (i + 1) + \"/\" + requests.length + \" — \" + srvMsg);",
+      "          } else {",
+      "            var server = safeName(filenameFromDisposition(cd));",
+      "            var fileName = server ? (\"t\" + req.type + \"-c\" + pad2(req.chunkNo) + \"-\" + server) : (\"leopards-t\" + req.type + \"-chunk-\" + pad2(req.chunkNo) + \"-of-\" + pad2(req.chunkCount) + \".\" + extFor(ct));",
+      "            trigDownload(blob, fileName);",
+      "            ok++;",
+      "            console.log(\"Leopards Bulk Fetch: OK \" + (i + 1) + \"/\" + requests.length + \" → \" + fileName + \" (\" + blob.size + \" bytes)\");",
       "          }",
-      "          var server = safeName(filenameFromDisposition(cd));",
-      "          var fileName = server ? (\"t\" + req.type + \"-c\" + pad2(req.chunkNo) + \"-\" + server) : (\"leopards-t\" + req.type + \"-chunk-\" + pad2(req.chunkNo) + \"-of-\" + pad2(req.chunkCount) + \".\" + extFor(ct));",
-      "          trigDownload(blob, fileName);",
-      "          ok++;",
-      "          console.log(\"Leopards Bulk Fetch: OK \" + (i + 1) + \"/\" + requests.length + \" → \" + fileName + \" (\" + blob.size + \" bytes)\");",
       "        }",
       "      } catch (err) {",
       "        if (stopped || (err && err.name === \"AbortError\")) { console.log(\"Leopards Bulk Fetch: stopped\"); break; }",
       "        fail++;",
       "        console.warn(\"Leopards Bulk Fetch: request \" + (i + 1) + \" failed:\", err);",
       "      }",
-      "      var doneCount = ok + fail;",
+      "      var doneCount = ok + fail + empty;",
       "      barEl.style.width = Math.round((doneCount / requests.length) * 100) + \"%\";",
-      "      statusEl.textContent = doneCount + \" / \" + requests.length + \" complete · OK \" + ok + \" · failed \" + fail + \" · browser multiple downloads allow karein\";",
+      "      statusEl.textContent = doneCount + \" / \" + requests.length + \" complete · files \" + ok + \" · empty \" + empty + \" · failed \" + fail + \" · browser multiple downloads allow karein\";",
       "      await sleep(400);",
       "    }",
       "    if (loginBlocked) {",
       "      /* login message already shown; keep it visible */",
       "    } else if (!stopped) {",
       "      barEl.style.width = \"100%\";",
-      "      statusEl.textContent = \"Done: \" + ok + \" / \" + requests.length + \" requests OK\" + (fail ? \" · \" + fail + \" failed\" : \"\") + \" — responses download ho gaye.\";",
+      "      statusEl.textContent = \"Done: \" + ok + \" / \" + requests.length + \" files downloaded\" + (empty ? \" · \" + empty + \" empty (No Record / HTML)\" : \"\") + (fail ? \" · \" + fail + \" failed\" : \"\") + (ok ? \"\" : \" — koi file download nahi hui\");",
       "    } else {",
-      "      statusEl.textContent = \"Stopped · OK \" + ok + \" · failed \" + fail;",
+      "      statusEl.textContent = \"Stopped · files \" + ok + \" · empty \" + empty + \" · failed \" + fail;",
       "    }",
-      "    console.log(\"Leopards Bulk Fetch finished. OK=\" + ok + \" failed=\" + fail);",
+      "    console.log(\"Leopards Bulk Fetch finished. files=\" + ok + \" empty=\" + empty + \" failed=\" + fail);",
       "  })();",
       "})();",
     ].join("\n");
@@ -930,9 +983,14 @@
     if (isLoginTab) {
       creds = readCredentials();
       if (!creds.email || !creds.password) {
-        setLoginMsg("Leopards Email/Username aur Password dono likhein, phir Auto-Login Runner banayein.", "err");
+        setLoginMsg("Leopards Email Address aur Password dono likhein, phir Auto-Login Runner banayein.", "err");
         if (!creds.email && $("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
         else if ($("leopardsLoginPassword")) $("leopardsLoginPassword").focus();
+        return;
+      }
+      if (!looksLikeEmail(creds.email)) {
+        setLoginMsg("Leopards Email Address sahi likhein (jaise name@company.com) — portal username accept nahi karta.", "err");
+        if ($("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
         return;
       }
       saveStoredLogin();
@@ -968,10 +1026,10 @@
       state.opts = opts;
       var reqCount = built.chunks.length * opts.types.length;
       if (creds) {
-        setLoginMsg("Auto-Login Runner download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests). Ab Leopards ERP tab (https://leopardsweb.com/leop/) me DevTools → Console/Snippets me is file ka content paste/run karein — script pehle aap ke Email/Password se login karegi (already logged in ho to skip) aur phir responses download karegi.", "ok");
+        setLoginMsg("Auto-Login Runner download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests). Ab Leopards portal tab (https://leopardsweb.com/leop/) kholein → F12 → Sources → Snippets → + New snippet → is file ka poora content paste → Ctrl+Enter. Script pehle aap ke Email/Password se login karegi (already logged in ho to skip) aur phir files download karegi. Agar email/password ghalat ho to runner panel me error aayega aur dobara enter karke Login & Send kar sakte hain.", "ok");
       } else {
-        setMsg("Runner download ho gaya (" + fmtBytes(blob.size) + "). Ab Leopards ERP tab me DevTools → Console/Snippets me is file ka content paste/run karein — agar login nahi hain to runner apne panel me Email/Password poochhega, phir " +
-          fmtInt(reqCount) + " requests same-origin session ke sath jayengi.", "ok");
+        setMsg("Runner download ho gaya (" + fmtBytes(blob.size) + "). Ab Leopards portal tab (https://leopardsweb.com/leop/) kholein → F12 → Sources → Snippets → + New snippet → is file ka poora content paste → Ctrl+Enter. Agar login nahi hain to runner apne panel me Email/Password poochhega, phir " +
+          fmtInt(reqCount) + " requests same-origin session ke sath bhej kar files download karega.", "ok");
       }
     } catch (err) {
       msgEl("Runner script fail: " + (err && err.message ? err.message : String(err)), "err");
@@ -1062,8 +1120,19 @@
     if (goBtn) goBtn.addEventListener("click", runRequests);
     var stopBtn = $("leopardsStopBtn");
     if (stopBtn) stopBtn.addEventListener("click", stopRun);
+    var onLeopards = isLeopardsOrigin();
+    var corsBanner = $("leopardsCorsBanner");
+    if (corsBanner) corsBanner.hidden = onLeopards;
+    var goAction = $("leopardsGoBtn");
+    if (goAction && !onLeopards) goAction.hidden = true;
     var runnerBtn = $("leopardsRunnerBtn");
-    if (runnerBtn) runnerBtn.addEventListener("click", function () { downloadRunner(false); });
+    if (runnerBtn) {
+      if (!onLeopards) {
+        runnerBtn.classList.remove("btn-ghost");
+        runnerBtn.classList.add("btn-primary");
+      }
+      runnerBtn.addEventListener("click", function () { downloadRunner(false); });
+    }
     var autoRunnerBtn = $("leopardsAutoRunnerBtn");
     if (autoRunnerBtn) autoRunnerBtn.addEventListener("click", function () { downloadRunner(true); });
     document.querySelectorAll("[data-leopards-tab]").forEach(function (btn) {
