@@ -15,6 +15,7 @@
 
   var API_URL = "https://leopardsweb.com/leop/CMS/CodReports";
   var PORTAL_LOGIN_URL = "https://leopardsweb.com/leop/";
+  var INDEX_URL = "https://leopardsweb.com/leop/CMS/CodReports/Index";
   var LOGIN_STORAGE_KEY = "hubpn_leopards_login_v1";
   var MAX_CHUNK = 45000;
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -204,17 +205,20 @@
     var go = $("leopardsGoBtn");
     var runner = $("leopardsRunnerBtn");
     var autoRunner = $("leopardsAutoRunnerBtn");
+    var oneClick = $("leopardsOneClickBtn");
     var stop = $("leopardsStopBtn");
     if (state.running) {
       if (go) go.disabled = true;
       if (runner) runner.disabled = true;
       if (autoRunner) autoRunner.disabled = true;
+      if (oneClick) oneClick.disabled = true;
       if (stop) stop.hidden = false;
       return;
     }
     if (go) go.disabled = !(valueCount > 0 && typeCount > 0);
     if (runner) runner.disabled = !(valueCount > 0 && typeCount > 0);
     if (autoRunner) autoRunner.disabled = !(valueCount > 0 && typeCount > 0);
+    if (oneClick) oneClick.disabled = !(valueCount > 0 && typeCount > 0);
     if (stop) stop.hidden = true;
   }
 
@@ -971,9 +975,318 @@
     ].join("\n");
   }
 
-  async function downloadRunner(useLoginCreds) {
+  /* ============================================================
+   * One-Click Fetcher (.cmd) — Windows batch wrapper + embedded
+   * PowerShell. Double-click par khud portal login karta hai,
+   * curl.exe se saari requests bhejta hai aur files ek folder me
+   * save kar ke folder khol deta hai (portal/Snippets ki zaroorat nahi).
+   * ============================================================ */
+  var ONE_CLICK_PS_TEMPLATE = String.raw`$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$script:workDir = ''
+
+function Fail([string]$msg) {
+  Write-Host ''
+  Write-Host ('ERROR: ' + $msg) -ForegroundColor Red
+  if ($script:workDir -and (Test-Path -LiteralPath $script:workDir)) {
+    Remove-Item -LiteralPath $script:workDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Read-Host 'Band karne ke liye Enter dabayein'
+  exit 1
+}
+
+function Decode-B64([string]$b64) {
+  return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b64))
+}
+
+function Test-LoginPage([string]$html) {
+  if (-not $html) { return $false }
+  return ($html -match 'id="myForm"') -and ($html -match 'name="Password"')
+}
+
+function Get-LoginError([string]$html) {
+  $m = [regex]::Match([string]$html, 'class="error-box-msg"[^>]*>([\s\S]*?)<')
+  if (-not $m.Success) { $m = [regex]::Match([string]$html, 'id="message"[^>]*>([\s\S]*?)<') }
+  if (-not $m.Success) { return '' }
+  return ([regex]::Replace($m.Groups[1].Value, '<[^>]+>', ' ')).Trim()
+}
+
+function Get-ServerMessage([string]$html) {
+  $s = [string]$html
+  $m = [regex]::Match($s, 'class="alert[^"]*"[^>]*>([\s\S]*?)</div>')
+  if ($m.Success) {
+    $v = [regex]::Replace($m.Groups[1].Value, '<button[\s\S]*$', ' ')
+    $v = [regex]::Replace($v, '<[^>]+>', ' ')
+    $v = $v.Replace('&amp;', '&')
+    $v = ([regex]::Replace($v, '\s+', ' ')).Trim()
+    if ($v) { return $v }
+  }
+  if ($s -match 'No Record Found') { return 'No Record Found' }
+  $t = [regex]::Match($s, '<title>([\s\S]*?)</title>')
+  if ($t.Success) { return ([regex]::Replace($t.Groups[1].Value, '\s+', ' ')).Trim() }
+  return 'HTML response'
+}
+
+function Get-DispositionFilename([string]$cd) {
+  if (-not $cd) { return '' }
+  $m = [regex]::Match($cd, 'filename\s*=\s*"?([^";]+)"?', 'IgnoreCase')
+  if (-not $m.Success) { return '' }
+  return $m.Groups[1].Value.Trim()
+}
+
+function Sanitize-Name([string]$s) {
+  $v = [regex]::Replace([string]$s, '[\\/:*?"<>|\r\n]+', '_')
+  if ($v.Length -gt 160) { $v = $v.Substring(0, 160) }
+  return $v
+}
+
+function Get-Ext([string]$ct) {
+  $s = ([string]$ct).ToLowerInvariant()
+  if ($s.Contains('spreadsheetml')) { return 'xlsx' }
+  if ($s.Contains('ms-excel')) { return 'xls' }
+  if ($s.Contains('text/csv')) { return 'csv' }
+  if ($s.Contains('application/pdf')) { return 'pdf' }
+  if ($s.Contains('application/json')) { return 'json' }
+  if ($s.Contains('application/zip')) { return 'zip' }
+  if ($s.Contains('text/plain')) { return 'txt' }
+  if ($s.Contains('xml')) { return 'xml' }
+  if ($s.Contains('text/html')) { return 'html' }
+  return 'bin'
+}
+
+try {
+  $payloadB64 = '__PAYLOAD_B64__'
+  $email = Decode-B64 '__EMAIL_B64__'
+  $password = Decode-B64 '__PASS_B64__'
+  $apiUrl = '__API__'
+  $loginUrl = '__LOGIN__'
+  $indexUrl = '__INDEX__'
+
+  $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
+  if (-not $curlCmd) { Fail 'curl.exe nahi mila. Windows 10/11 me curl.exe built-in hota hai - Windows update karein.' }
+
+  $gzip = [System.Convert]::FromBase64String($payloadB64)
+  $ms = New-Object System.IO.MemoryStream
+  $ms.Write($gzip, 0, $gzip.Length)
+  $ms.Position = 0
+  $gz = [System.IO.Compression.GzipStream]::new($ms, [System.IO.Compression.CompressionMode]::Decompress)
+  $sr = [System.IO.StreamReader]::new($gz, [System.Text.Encoding]::UTF8)
+  $json = $sr.ReadToEnd()
+  $sr.Dispose()
+  $gz.Dispose()
+  $ms.Dispose()
+  $data = ConvertFrom-Json -InputObject $json
+  $chunks = @($data.chunks)
+  $counts = @($data.counts)
+  $types = @($data.types)
+  $fromDate = [string]$data.from
+  $toDate = [string]$data.to
+  $total = $chunks.Count * $types.Count
+
+  $scriptDir = Split-Path -Parent $env:SELF
+  if (-not $scriptDir) { $scriptDir = (Get-Location).Path }
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+  $outDir = Join-Path $scriptDir ('LeopardsBulk-' + $stamp)
+  New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+  $script:workDir = Join-Path ([System.IO.Path]::GetTempPath()) ('leopards-bulk-' + [Guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force -Path $script:workDir | Out-Null
+  $jar = Join-Path $script:workDir 'cookies.txt'
+  $emptyFile = Join-Path $script:workDir 'empty.bin'
+  [System.IO.File]::WriteAllBytes($emptyFile, [byte[]]@())
+
+  Write-Host 'Leopards portal login page khola ja raha hai...'
+  $loginHtmlFile = Join-Path $script:workDir 'login.html'
+  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $loginHtmlFile, '-w', '%{http_code}', $loginUrl)
+  $codeOut = & curl.exe @curlArgs 2>$null
+  $curlExit = $LASTEXITCODE
+  $code = (($codeOut | Out-String).Trim())
+  if ($curlExit -ne 0 -or $code -notmatch '^2\d\d$') {
+    Fail ('Leopards login page open nahi hua (HTTP ' + $code + ', curl exit ' + $curlExit + '). Internet check karein.')
+  }
+  $loginHtml = ''
+  if (Test-Path -LiteralPath $loginHtmlFile) { $loginHtml = [System.IO.File]::ReadAllText($loginHtmlFile) }
+  $tokMatch = [regex]::Match($loginHtml, 'name="__RequestVerificationToken"[^>]*value="([^"]+)"')
+  if (-not $tokMatch.Success) { $tokMatch = [regex]::Match($loginHtml, 'value="([^"]+)"[^>]*name="__RequestVerificationToken"') }
+  if (-not $tokMatch.Success) { Fail 'Leopards login page se token nahi mila.' }
+  $token = [System.Net.WebUtility]::HtmlDecode($tokMatch.Groups[1].Value)
+
+  Write-Host ('Login ho raha hai: ' + $email)
+  $loginResp = Join-Path $script:workDir 'login-resp.html'
+  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $loginResp, '-w', '%{http_code}',
+    '--data-urlencode', ('__RequestVerificationToken=' + $token),
+    '--data-urlencode', 'Userid_encrypted=',
+    '--data-urlencode', ('Email=' + $email),
+    '--data-urlencode', ('Password=' + $password),
+    '--data-urlencode', 'slidervalue=false',
+    $loginUrl)
+  $codeOut = & curl.exe @curlArgs 2>$null
+  $curlExit = $LASTEXITCODE
+  $code = (($codeOut | Out-String).Trim())
+  if ($curlExit -ne 0) { Fail ('Login request fail (curl exit ' + $curlExit + '). Internet check karein.') }
+  $loginRespHtml = ''
+  if (Test-Path -LiteralPath $loginResp) { $loginRespHtml = [System.IO.File]::ReadAllText($loginResp) }
+  if (Test-LoginPage $loginRespHtml) {
+    $errMsg = Get-LoginError $loginRespHtml
+    if (-not $errMsg) { $errMsg = 'Email/password check karein.' }
+    Fail ('Leopards login fail: ' + $errMsg)
+  }
+
+  $indexFile = Join-Path $script:workDir 'index.html'
+  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $indexFile, '-w', '%{http_code}', $indexUrl)
+  $codeOut = & curl.exe @curlArgs 2>$null
+  $curlExit = $LASTEXITCODE
+  $indexHtml = ''
+  if (Test-Path -LiteralPath $indexFile) { $indexHtml = [System.IO.File]::ReadAllText($indexFile) }
+  if (Test-LoginPage $indexHtml) {
+    $errMsg = Get-LoginError $loginRespHtml
+    if ($errMsg) { Fail ('Leopards login fail: ' + $errMsg) }
+    Fail 'Leopards login confirm nahi hua (email/password ghalat ya portal login page dikha raha hai).'
+  }
+
+  Write-Host ('Login successful. ' + $chunks.Count + ' chunk(s) x ' + $types.Count + ' type(s) = ' + $total + ' request(s).')
+  Write-Host ''
+
+  $ok = 0
+  $empty = 0
+  $fail = 0
+  $blocked = $false
+  $seq = 0
+  $chunkFiles = @()
+  for ($ci = 0; $ci -lt $chunks.Count; $ci++) {
+    $cf = Join-Path $script:workDir ('chunk_' + ($ci + 1) + '.txt')
+    [System.IO.File]::WriteAllText($cf, [string]$chunks[$ci], (New-Object System.Text.UTF8Encoding($false)))
+    $chunkFiles += $cf
+  }
+
+  for ($ci = 0; $ci -lt $chunks.Count; $ci++) {
+    if ($blocked) { break }
+    for ($ti = 0; $ti -lt $types.Count; $ti++) {
+      if ($blocked) { break }
+      $seq++
+      $t = $types[$ti]
+      $type = [string]$t.type
+      $label = [string]$t.label
+      $count = [string]$counts[$ci]
+      $chunkNo = $ci + 1
+      $chunkNoTxt = $chunkNo.ToString('00')
+      Write-Host ('[' + $seq + '/' + $total + '] ' + $label + ' - Chunk ' + $chunkNo + '/' + $chunks.Count + ' (' + $count + ' CNs)...') -NoNewline
+      $hdr = Join-Path $script:workDir 'headers.txt'
+      $resp = Join-Path $script:workDir 'response.bin'
+      if (Test-Path -LiteralPath $hdr) { Remove-Item -LiteralPath $hdr -Force }
+      if (Test-Path -LiteralPath $resp) { Remove-Item -LiteralPath $resp -Force }
+      $curlArgs = @('-sS', '-L', '--max-time', '180', '-b', $jar, '-c', $jar, '-D', $hdr, '-o', $resp, '-w', '%{http_code}',
+        '-F', ('cnsStr=<' + $chunkFiles[$ci]))
+      foreach ($sl in @($t.slidervalues)) {
+        $curlArgs += @('-F', ('slidervalue=' + [string]$sl))
+      }
+      $curlArgs += @('-F', ('type=' + $type), '-F', ('from=' + $fromDate), '-F', ('to=' + $toDate), '-F', 'city=', '-F', ('file=@' + $emptyFile + ';filename='), '-F', 'city2=', $apiUrl)
+      $codeOut = & curl.exe @curlArgs 2>$null
+      $curlExit = $LASTEXITCODE
+      $code = (($codeOut | Out-String).Trim())
+      if ($curlExit -ne 0 -or $code -notmatch '^2\d\d$') {
+        $fail++
+        Write-Host (' FAILED (HTTP ' + $code + ', curl ' + $curlExit + ')') -ForegroundColor Red
+        continue
+      }
+      $ct = ''
+      $cd = ''
+      if (Test-Path -LiteralPath $hdr) {
+        $headers = [System.IO.File]::ReadAllText($hdr)
+        $ctMatches = [regex]::Matches($headers, '(?im)^content-type:\s*(.+?)\s*$')
+        if ($ctMatches.Count -gt 0) { $ct = $ctMatches[$ctMatches.Count - 1].Groups[1].Value.Trim() }
+        $cdMatches = [regex]::Matches($headers, '(?im)^content-disposition:\s*(.+?)\s*$')
+        if ($cdMatches.Count -gt 0) { $cd = $cdMatches[$cdMatches.Count - 1].Groups[1].Value.Trim() }
+      }
+      if ($ct -match 'text/html') {
+        $html = ''
+        if (Test-Path -LiteralPath $resp) { $html = [System.IO.File]::ReadAllText($resp) }
+        if (Test-LoginPage $html) {
+          $blocked = $true
+          $fail++
+          Write-Host ' LOGIN PAGE MILA (session expire)' -ForegroundColor Red
+          break
+        }
+        $empty++
+        Write-Host (' EMPTY - ' + (Get-ServerMessage $html)) -ForegroundColor Yellow
+        continue
+      }
+      $serverName = Sanitize-Name (Get-DispositionFilename $cd)
+      if ($serverName) {
+        $fileName = 't' + $type + '-c' + $chunkNoTxt + '-' + $serverName
+      } else {
+        $fileName = 'leopards-t' + $type + '-chunk-' + $chunkNoTxt + '-of-' + $chunks.Count.ToString('00') + '.' + (Get-Ext $ct)
+      }
+      $dest = Join-Path $outDir $fileName
+      Copy-Item -LiteralPath $resp -Destination $dest -Force
+      $ok++
+      Write-Host (' OK -> ' + $fileName) -ForegroundColor Green
+    }
+  }
+
+  Write-Host ''
+  $line = 'Done: ' + $ok + ' / ' + $total + ' files downloaded'
+  if ($empty -gt 0) { $line += ' - ' + $empty + ' empty (No Record / HTML)' }
+  if ($fail -gt 0) { $line += ' - ' + $fail + ' failed' }
+  if ($ok -eq 0) { $line += ' - koi file download nahi hui' }
+  Write-Host $line -ForegroundColor Cyan
+  if ($blocked) {
+    Write-Host 'Leopards login page mila - email/password check karein aur nayi .cmd file banayein.' -ForegroundColor Red
+  }
+  if ($ok -gt 0) {
+    Write-Host ('Folder: ' + $outDir)
+    Start-Process -FilePath explorer.exe -ArgumentList ('"' + $outDir + '"')
+  } else {
+    if (Test-Path -LiteralPath $outDir) { Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+  if ($script:workDir -and (Test-Path -LiteralPath $script:workDir)) {
+    Remove-Item -LiteralPath $script:workDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Read-Host 'Band karne ke liye Enter dabayein'
+  if ($ok -eq 0) { exit 1 } else { exit 0 }
+} catch {
+  Fail ('Unexpected error: ' + $_.Exception.Message)
+}
+`;
+
+  function utf8ToB64(text) {
+    return bytesToB64(new TextEncoder().encode(String(text)));
+  }
+
+  function buildOneClickCmd(compressedB64, creds) {
+    var replacements = {
+      "__PAYLOAD_B64__": compressedB64,
+      "__EMAIL_B64__": utf8ToB64(creds.email),
+      "__PASS_B64__": utf8ToB64(creds.password),
+      "__API__": API_URL,
+      "__LOGIN__": PORTAL_LOGIN_URL,
+      "__INDEX__": INDEX_URL,
+    };
+    var ps = ONE_CLICK_PS_TEMPLATE;
+    Object.keys(replacements).forEach(function (key) {
+      ps = ps.split(key).join(replacements[key]);
+    });
+    var marker = "#PS-START#";
+    var batch = [
+      "@echo off",
+      "setlocal",
+      "title Leopards One-Click Bulk Fetch",
+      'set "SELF=%~f0"',
+      'powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:SELF);$m=\'#PS-\'+ \'START#\';$i=$c.IndexOf($m);if($i -lt 0){exit 2};Invoke-Expression $c.Substring($i+10)"',
+      'set "RC=%ERRORLEVEL%"',
+      'if not "%RC%"=="0" (',
+      '  echo.',
+      '  echo One-click fetch failed or was cancelled. Error code: %RC%',
+      ')',
+      'exit /b %RC%',
+      marker,
+      ""
+    ].join("\r\n");
+    return batch + ps;
+  }
+
+  async function downloadRunner(useLoginCreds, oneClick) {
     var opts = readOptions();
-    var isLoginTab = !!useLoginCreds;
+    var isLoginTab = !!useLoginCreds || !!oneClick;
     var msgEl = isLoginTab ? setLoginMsg : setMsg;
     if (!opts.types.length) {
       msgEl("Kam az kam ek request type (Type 4 ya Type 5) select karein.", "err");
@@ -983,7 +1296,7 @@
     if (isLoginTab) {
       creds = readCredentials();
       if (!creds.email || !creds.password) {
-        setLoginMsg("Leopards Email Address aur Password dono likhein, phir Auto-Login Runner banayein.", "err");
+        setLoginMsg("Leopards Email Address aur Password dono likhein, phir " + (oneClick ? "One-Click Fetcher (.cmd)" : "Auto-Login Runner (.js)") + " banayein.", "err");
         if (!creds.email && $("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
         else if ($("leopardsLoginPassword")) $("leopardsLoginPassword").focus();
         return;
@@ -1001,9 +1314,9 @@
       msgEl("Column C me koi value nahi mili.", "err");
       return;
     }
-    var btn = isLoginTab ? $("leopardsAutoRunnerBtn") : $("leopardsRunnerBtn");
+    var btn = oneClick ? $("leopardsOneClickBtn") : (isLoginTab ? $("leopardsAutoRunnerBtn") : $("leopardsRunnerBtn"));
     if (btn) btn.disabled = true;
-    msgEl("Runner script ban raha hai…", "");
+    msgEl(oneClick ? "One-Click Fetcher (.cmd) ban raha hai…" : "Runner script ban raha hai…", "");
     try {
       var built = buildChunkStrings(values, opts.chunkSize);
       var payload = {
@@ -1015,29 +1328,33 @@
       };
       var json = JSON.stringify(payload);
       var b64 = await gzipBase64(json);
-      var script = buildRunnerScript(json, b64, creds);
-      var blob = new Blob([script], { type: "text/javascript;charset=utf-8" });
+      if (oneClick && !b64) throw new Error("Is browser me gzip support nahi — Chrome ya Edge me try karein.");
+      var content = oneClick ? buildOneClickCmd(b64, creds) : buildRunnerScript(json, b64, creds);
+      var blob = new Blob([content], { type: oneClick ? "application/octet-stream" : "text/javascript;charset=utf-8" });
       var url = URL.createObjectURL(blob);
-      var fileName = creds ? "leopards-auto-login-runner.js" : "leopards-bulk-runner.js";
+      var fileName = oneClick ? "Leopards-OneClick.cmd" : (creds ? "leopards-auto-login-runner.js" : "leopards-bulk-runner.js");
       trigDownloadUrl(url, fileName);
       setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 60000);
       state.chunks = built.chunks;
       state.counts = built.counts;
       state.opts = opts;
       var reqCount = built.chunks.length * opts.types.length;
-      if (creds) {
+      if (oneClick) {
+        setLoginMsg("One-Click Fetcher download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests, " + fmtInt(built.chunks.length) + " chunk). Ab " + fileName + " ko double-click karein — script khud Leopards portal me login karke saari files ek naye LeopardsBulk folder me save karega aur folder khol dega. Chrome download bar me 'Keep' poochhe to Keep karein; Windows SmartScreen warning aaye to More info → Run anyway. Password is file ke andar hai — kaam ke baad delete kar dein.", "ok");
+      } else if (creds) {
         setLoginMsg("Auto-Login Runner download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests). Ab Leopards portal tab (https://leopardsweb.com/leop/) kholein → F12 → Sources → Snippets → + New snippet → is file ka poora content paste → Ctrl+Enter. Script pehle aap ke Email/Password se login karegi (already logged in ho to skip) aur phir files download karegi. Agar email/password ghalat ho to runner panel me error aayega aur dobara enter karke Login & Send kar sakte hain.", "ok");
       } else {
         setMsg("Runner download ho gaya (" + fmtBytes(blob.size) + "). Ab Leopards portal tab (https://leopardsweb.com/leop/) kholein → F12 → Sources → Snippets → + New snippet → is file ka poora content paste → Ctrl+Enter. Agar login nahi hain to runner apne panel me Email/Password poochhega, phir " +
           fmtInt(reqCount) + " requests same-origin session ke sath bhej kar files download karega.", "ok");
       }
     } catch (err) {
-      msgEl("Runner script fail: " + (err && err.message ? err.message : String(err)), "err");
+      msgEl((oneClick ? "One-Click Fetcher fail: " : "Runner script fail: ") + (err && err.message ? err.message : String(err)), "err");
     } finally {
       var values2 = getValues(opts.scope);
       var canRun = values2.length > 0 && opts.types.length > 0 && !state.running;
       if ($("leopardsRunnerBtn")) $("leopardsRunnerBtn").disabled = !canRun;
       if ($("leopardsAutoRunnerBtn")) $("leopardsAutoRunnerBtn").disabled = !canRun;
+      if ($("leopardsOneClickBtn")) $("leopardsOneClickBtn").disabled = !canRun;
     }
   }
 
@@ -1134,7 +1451,9 @@
       runnerBtn.addEventListener("click", function () { downloadRunner(false); });
     }
     var autoRunnerBtn = $("leopardsAutoRunnerBtn");
-    if (autoRunnerBtn) autoRunnerBtn.addEventListener("click", function () { downloadRunner(true); });
+    if (autoRunnerBtn) autoRunnerBtn.addEventListener("click", function () { downloadRunner(true, false); });
+    var oneClickBtn = $("leopardsOneClickBtn");
+    if (oneClickBtn) oneClickBtn.addEventListener("click", function () { downloadRunner(true, true); });
     document.querySelectorAll("[data-leopards-tab]").forEach(function (btn) {
       btn.addEventListener("click", function () { switchTab(btn.getAttribute("data-leopards-tab")); });
     });
