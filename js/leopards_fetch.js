@@ -1054,6 +1054,170 @@ function Get-Ext([string]$ct) {
   return 'bin'
 }
 
+function Show-LoginDialog([string]$errMsg, [string]$prefillEmail) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $script:dlgResult = $null
+    $script:dlgForm = New-Object System.Windows.Forms.Form
+    $script:dlgForm.Text = 'Leopards Login'
+    $script:dlgForm.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $script:dlgForm.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $script:dlgForm.MaximizeBox = $false
+    $script:dlgForm.MinimizeBox = $false
+    $script:dlgForm.TopMost = $true
+    $script:dlgForm.ClientSize = [System.Drawing.Size]::new(430, 270)
+    $script:dlgForm.Font = [System.Drawing.Font]::new('Segoe UI', 10)
+
+    $lblTitle = New-Object System.Windows.Forms.Label
+    $lblTitle.Text = 'Leopards ERP Login - Email Address aur Password enter karein'
+    $lblTitle.Location = [System.Drawing.Point]::new(18, 12)
+    $lblTitle.Size = [System.Drawing.Size]::new(394, 40)
+    $script:dlgForm.Controls.Add($lblTitle)
+
+    $lblErr = New-Object System.Windows.Forms.Label
+    $lblErr.Text = [string]$errMsg
+    $lblErr.ForeColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+    $lblErr.Location = [System.Drawing.Point]::new(18, 54)
+    $lblErr.Size = [System.Drawing.Size]::new(394, 36)
+    $script:dlgForm.Controls.Add($lblErr)
+    $script:dlgErr = $lblErr
+
+    $lblEmail = New-Object System.Windows.Forms.Label
+    $lblEmail.Text = 'Email Address (username nahi)'
+    $lblEmail.Location = [System.Drawing.Point]::new(18, 96)
+    $lblEmail.Size = [System.Drawing.Size]::new(394, 20)
+    $script:dlgForm.Controls.Add($lblEmail)
+
+    $txtEmail = New-Object System.Windows.Forms.TextBox
+    $txtEmail.Location = [System.Drawing.Point]::new(18, 118)
+    $txtEmail.Size = [System.Drawing.Size]::new(394, 26)
+    $txtEmail.Text = [string]$prefillEmail
+    $script:dlgForm.Controls.Add($txtEmail)
+    $script:dlgEmail = $txtEmail
+
+    $lblPass = New-Object System.Windows.Forms.Label
+    $lblPass.Text = 'Password'
+    $lblPass.Location = [System.Drawing.Point]::new(18, 152)
+    $lblPass.Size = [System.Drawing.Size]::new(394, 20)
+    $script:dlgForm.Controls.Add($lblPass)
+
+    $txtPass = New-Object System.Windows.Forms.TextBox
+    $txtPass.Location = [System.Drawing.Point]::new(18, 174)
+    $txtPass.Size = [System.Drawing.Size]::new(394, 26)
+    $txtPass.UseSystemPasswordChar = $true
+    $script:dlgForm.Controls.Add($txtPass)
+    $script:dlgPass = $txtPass
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.Text = 'Login & Start'
+    $btnOk.Location = [System.Drawing.Point]::new(214, 224)
+    $btnOk.Size = [System.Drawing.Size]::new(116, 32)
+    $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::None
+    $script:dlgForm.Controls.Add($btnOk)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = 'Cancel'
+    $btnCancel.Location = [System.Drawing.Point]::new(340, 224)
+    $btnCancel.Size = [System.Drawing.Size]::new(72, 32)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $script:dlgForm.Controls.Add($btnCancel)
+    $script:dlgForm.AcceptButton = $btnOk
+    $script:dlgForm.CancelButton = $btnCancel
+
+    $btnOk.Add_Click({
+      $em = $script:dlgEmail.Text.Trim()
+      $pw = $script:dlgPass.Text
+      if (-not $em -or -not $pw) {
+        $script:dlgErr.Text = 'Email Address aur Password dono likhein.'
+        return
+      }
+      if ($em -notmatch '^[^\s@]+@[^\s@]+\.[^\s@]+$') {
+        $script:dlgErr.Text = 'Email Address sahi likhein (username nahi, jaise name@company.com).'
+        return
+      }
+      $script:dlgResult = New-Object psobject -Property @{ Email = $em; Password = $pw }
+      $script:dlgForm.DialogResult = [System.Windows.Forms.DialogResult]::OK
+      $script:dlgForm.Close()
+    })
+    $script:dlgForm.Add_Shown({
+      $script:dlgForm.Activate()
+      if ($script:dlgEmail.Text) { $script:dlgPass.Focus() } else { $script:dlgEmail.Focus() }
+    })
+    [void]$script:dlgForm.ShowDialog()
+    $script:dlgForm.Dispose()
+    return $script:dlgResult
+  } catch {
+    Write-Host ('Login window nahi khul saki: ' + $_.Exception.Message) -ForegroundColor Yellow
+    $em = Read-Host ('Leopards Email Address [' + $prefillEmail + ']')
+    if (-not $em) { $em = $prefillEmail }
+    $pw = Read-Host 'Leopards Password'
+    if (-not $em -or -not $pw) { return $null }
+    return (New-Object psobject -Property @{ Email = $em.Trim(); Password = $pw })
+  }
+}
+
+function Invoke-PortalLogin([string]$email, [string]$password, [string]$jar, [string]$loginUrl, [string]$indexUrl, [string]$workDir) {
+  $result = @{ ok = $false; error = '' }
+  if (Test-Path -LiteralPath $jar) { Remove-Item -LiteralPath $jar -Force -ErrorAction SilentlyContinue }
+  $loginHtmlFile = Join-Path $workDir 'login.html'
+  $loginResp = Join-Path $workDir 'login-resp.html'
+  $indexFile = Join-Path $workDir 'index.html'
+
+  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $loginHtmlFile, '-w', '%{http_code}', $loginUrl)
+  $codeOut = & curl.exe @curlArgs 2>$null
+  $curlExit = $LASTEXITCODE
+  $code = (($codeOut | Out-String).Trim())
+  if ($curlExit -ne 0 -or $code -notmatch '^2\d\d$') {
+    $result.error = 'Leopards login page open nahi hua (HTTP ' + $code + ', curl exit ' + $curlExit + '). Internet check karein.'
+    return $result
+  }
+  $loginHtml = ''
+  if (Test-Path -LiteralPath $loginHtmlFile) { $loginHtml = [System.IO.File]::ReadAllText($loginHtmlFile) }
+  $tokMatch = [regex]::Match($loginHtml, 'name="__RequestVerificationToken"[^>]*value="([^"]+)"')
+  if (-not $tokMatch.Success) { $tokMatch = [regex]::Match($loginHtml, 'value="([^"]+)"[^>]*name="__RequestVerificationToken"') }
+  if (-not $tokMatch.Success) {
+    $result.error = 'Leopards login page se token nahi mila.'
+    return $result
+  }
+  $token = [System.Net.WebUtility]::HtmlDecode($tokMatch.Groups[1].Value)
+
+  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $loginResp, '-w', '%{http_code}',
+    '--data-urlencode', ('__RequestVerificationToken=' + $token),
+    '--data-urlencode', 'Userid_encrypted=',
+    '--data-urlencode', ('Email=' + $email),
+    '--data-urlencode', ('Password=' + $password),
+    '--data-urlencode', 'slidervalue=false',
+    $loginUrl)
+  $codeOut = & curl.exe @curlArgs 2>$null
+  $curlExit = $LASTEXITCODE
+  if ($curlExit -ne 0) {
+    $result.error = 'Login request fail (curl exit ' + $curlExit + '). Internet check karein.'
+    return $result
+  }
+  $loginRespHtml = ''
+  if (Test-Path -LiteralPath $loginResp) { $loginRespHtml = [System.IO.File]::ReadAllText($loginResp) }
+  if (Test-LoginPage $loginRespHtml) {
+    $errMsg = Get-LoginError $loginRespHtml
+    if (-not $errMsg) { $errMsg = 'Email/password check karein.' }
+    $result.error = $errMsg
+    return $result
+  }
+
+  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $indexFile, '-w', '%{http_code}', $indexUrl)
+  $codeOut = & curl.exe @curlArgs 2>$null
+  $curlExit = $LASTEXITCODE
+  $indexHtml = ''
+  if (Test-Path -LiteralPath $indexFile) { $indexHtml = [System.IO.File]::ReadAllText($indexFile) }
+  if (Test-LoginPage $indexHtml) {
+    $errMsg = Get-LoginError $loginRespHtml
+    if ($errMsg) { $result.error = $errMsg } else { $result.error = 'Login confirm nahi hua - email/password check karein.' }
+    return $result
+  }
+  $result.ok = $true
+  return $result
+}
+
 try {
   $payloadB64 = '__PAYLOAD_B64__'
   $email = Decode-B64 '__EMAIL_B64__'
@@ -1094,53 +1258,24 @@ try {
   $emptyFile = Join-Path $script:workDir 'empty.bin'
   [System.IO.File]::WriteAllBytes($emptyFile, [byte[]]@())
 
-  Write-Host 'Leopards portal login page khola ja raha hai...'
-  $loginHtmlFile = Join-Path $script:workDir 'login.html'
-  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $loginHtmlFile, '-w', '%{http_code}', $loginUrl)
-  $codeOut = & curl.exe @curlArgs 2>$null
-  $curlExit = $LASTEXITCODE
-  $code = (($codeOut | Out-String).Trim())
-  if ($curlExit -ne 0 -or $code -notmatch '^2\d\d$') {
-    Fail ('Leopards login page open nahi hua (HTTP ' + $code + ', curl exit ' + $curlExit + '). Internet check karein.')
-  }
-  $loginHtml = ''
-  if (Test-Path -LiteralPath $loginHtmlFile) { $loginHtml = [System.IO.File]::ReadAllText($loginHtmlFile) }
-  $tokMatch = [regex]::Match($loginHtml, 'name="__RequestVerificationToken"[^>]*value="([^"]+)"')
-  if (-not $tokMatch.Success) { $tokMatch = [regex]::Match($loginHtml, 'value="([^"]+)"[^>]*name="__RequestVerificationToken"') }
-  if (-not $tokMatch.Success) { Fail 'Leopards login page se token nahi mila.' }
-  $token = [System.Net.WebUtility]::HtmlDecode($tokMatch.Groups[1].Value)
-
-  Write-Host ('Login ho raha hai: ' + $email)
-  $loginResp = Join-Path $script:workDir 'login-resp.html'
-  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $loginResp, '-w', '%{http_code}',
-    '--data-urlencode', ('__RequestVerificationToken=' + $token),
-    '--data-urlencode', 'Userid_encrypted=',
-    '--data-urlencode', ('Email=' + $email),
-    '--data-urlencode', ('Password=' + $password),
-    '--data-urlencode', 'slidervalue=false',
-    $loginUrl)
-  $codeOut = & curl.exe @curlArgs 2>$null
-  $curlExit = $LASTEXITCODE
-  $code = (($codeOut | Out-String).Trim())
-  if ($curlExit -ne 0) { Fail ('Login request fail (curl exit ' + $curlExit + '). Internet check karein.') }
-  $loginRespHtml = ''
-  if (Test-Path -LiteralPath $loginResp) { $loginRespHtml = [System.IO.File]::ReadAllText($loginResp) }
-  if (Test-LoginPage $loginRespHtml) {
-    $errMsg = Get-LoginError $loginRespHtml
-    if (-not $errMsg) { $errMsg = 'Email/password check karein.' }
-    Fail ('Leopards login fail: ' + $errMsg)
-  }
-
-  $indexFile = Join-Path $script:workDir 'index.html'
-  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar, '-o', $indexFile, '-w', '%{http_code}', $indexUrl)
-  $codeOut = & curl.exe @curlArgs 2>$null
-  $curlExit = $LASTEXITCODE
-  $indexHtml = ''
-  if (Test-Path -LiteralPath $indexFile) { $indexHtml = [System.IO.File]::ReadAllText($indexFile) }
-  if (Test-LoginPage $indexHtml) {
-    $errMsg = Get-LoginError $loginRespHtml
-    if ($errMsg) { Fail ('Leopards login fail: ' + $errMsg) }
-    Fail 'Leopards login confirm nahi hua (email/password ghalat ya portal login page dikha raha hai).'
+  $lastErr = ''
+  $needDialog = (-not $email) -or (-not $password) -or ($email -notmatch '^[^\s@]+@[^\s@]+\.[^\s@]+$')
+  if ($needDialog) { $lastErr = 'Leopards Email Address aur Password enter karein.' }
+  while ($true) {
+    if ($needDialog) {
+      Write-Host 'Login window khul rahi hai...'
+      $entry = Show-LoginDialog $lastErr $email
+      if ($null -eq $entry) { Fail 'Login cancel kar diya gaya.' }
+      $email = [string]$entry.Email
+      $password = [string]$entry.Password
+    }
+    Write-Host ('Login ho raha hai: ' + $email)
+    $login = Invoke-PortalLogin $email $password $jar $loginUrl $indexUrl $script:workDir
+    if ($login.ok) { break }
+    $lastErr = [string]$login.error
+    Write-Host ('Login fail: ' + $lastErr) -ForegroundColor Yellow
+    Write-Host 'Login window khul rahi hai - Email/Password dobara enter karein...'
+    $needDialog = $true
   }
 
   Write-Host ('Login successful. ' + $chunks.Count + ' chunk(s) x ' + $types.Count + ' type(s) = ' + $total + ' request(s).')
@@ -1253,10 +1388,11 @@ try {
   }
 
   function buildOneClickCmd(compressedB64, creds) {
+    var hasEmbedded = !!(creds && creds.email && creds.password);
     var replacements = {
       "__PAYLOAD_B64__": compressedB64,
-      "__EMAIL_B64__": utf8ToB64(creds.email),
-      "__PASS_B64__": utf8ToB64(creds.password),
+      "__EMAIL_B64__": hasEmbedded ? utf8ToB64(creds.email) : "",
+      "__PASS_B64__": hasEmbedded ? utf8ToB64(creds.password) : "",
       "__API__": API_URL,
       "__LOGIN__": PORTAL_LOGIN_URL,
       "__INDEX__": INDEX_URL,
@@ -1271,7 +1407,7 @@ try {
       "setlocal",
       "title Leopards One-Click Bulk Fetch",
       'set "SELF=%~f0"',
-      'powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:SELF);$m=\'#PS-\'+ \'START#\';$i=$c.IndexOf($m);if($i -lt 0){exit 2};Invoke-Expression $c.Substring($i+10)"',
+      'powershell -NoProfile -Sta -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:SELF);$m=\'#PS-\'+ \'START#\';$i=$c.IndexOf($m);if($i -lt 0){exit 2};Invoke-Expression $c.Substring($i+10)"',
       'set "RC=%ERRORLEVEL%"',
       'if not "%RC%"=="0" (',
       '  echo.',
@@ -1295,18 +1431,34 @@ try {
     var creds = null;
     if (isLoginTab) {
       creds = readCredentials();
-      if (!creds.email || !creds.password) {
-        setLoginMsg("Leopards Email Address aur Password dono likhein, phir " + (oneClick ? "One-Click Fetcher (.cmd)" : "Auto-Login Runner (.js)") + " banayein.", "err");
-        if (!creds.email && $("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
-        else if ($("leopardsLoginPassword")) $("leopardsLoginPassword").focus();
-        return;
+      if (oneClick) {
+        var hasEmail = !!creds.email, hasPass = !!creds.password;
+        if (hasEmail !== hasPass) {
+          setLoginMsg("Email aur Password dono likhein, ya dono khali chhorne dein — khali chhodne par .cmd double-click par login window khud poochhega.", "err");
+          if (!creds.email && $("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
+          else if (!creds.password && $("leopardsLoginPassword")) $("leopardsLoginPassword").focus();
+          return;
+        }
+        if (hasEmail && !looksLikeEmail(creds.email)) {
+          setLoginMsg("Leopards Email Address sahi likhein (jaise name@company.com) — portal username accept nahi karta.", "err");
+          if ($("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
+          return;
+        }
+        if (hasEmail) saveStoredLogin();
+      } else {
+        if (!creds.email || !creds.password) {
+          setLoginMsg("Leopards Email Address aur Password dono likhein, phir Auto-Login Runner (.js) banayein.", "err");
+          if (!creds.email && $("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
+          else if ($("leopardsLoginPassword")) $("leopardsLoginPassword").focus();
+          return;
+        }
+        if (!looksLikeEmail(creds.email)) {
+          setLoginMsg("Leopards Email Address sahi likhein (jaise name@company.com) — portal username accept nahi karta.", "err");
+          if ($("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
+          return;
+        }
+        saveStoredLogin();
       }
-      if (!looksLikeEmail(creds.email)) {
-        setLoginMsg("Leopards Email Address sahi likhein (jaise name@company.com) — portal username accept nahi karta.", "err");
-        if ($("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
-        return;
-      }
-      saveStoredLogin();
     }
     invalidateValues();
     var values = getValues(opts.scope);
@@ -1340,7 +1492,10 @@ try {
       state.opts = opts;
       var reqCount = built.chunks.length * opts.types.length;
       if (oneClick) {
-        setLoginMsg("One-Click Fetcher download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests, " + fmtInt(built.chunks.length) + " chunk). Ab " + fileName + " ko double-click karein — script khud Leopards portal me login karke saari files ek naye LeopardsBulk folder me save karega aur folder khol dega. Chrome download bar me 'Keep' poochhe to Keep karein; Windows SmartScreen warning aaye to More info → Run anyway. Password is file ke andar hai — kaam ke baad delete kar dein.", "ok");
+        var loginHint = (creds && creds.email && creds.password)
+          ? "pehle aap ke Email/Password se login karega (fail hone par login window khulegi jismein dobara enter kar sakte hain)"
+          : "login window khud khulegi jismein Email Address aur Password enter karne hain";
+        setLoginMsg("One-Click Fetcher download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests, " + fmtInt(built.chunks.length) + " chunk). Ab " + fileName + " ko double-click karein — " + loginHint + ", phir saari files ek naye LeopardsBulk folder me save karke folder khol dega. Chrome download bar me 'Keep' poochhe to Keep karein; Windows SmartScreen warning aaye to More info → Run anyway." + ((creds && creds.email && creds.password) ? " Password is file ke andar hai — kaam ke baad delete kar dein." : ""), "ok");
       } else if (creds) {
         setLoginMsg("Auto-Login Runner download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests). Ab Leopards portal tab (https://leopardsweb.com/leop/) kholein → F12 → Sources → Snippets → + New snippet → is file ka poora content paste → Ctrl+Enter. Script pehle aap ke Email/Password se login karegi (already logged in ho to skip) aur phir files download karegi. Agar email/password ghalat ho to runner panel me error aayega aur dobara enter karke Login & Send kar sakte hain.", "ok");
       } else {
