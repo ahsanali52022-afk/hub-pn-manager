@@ -1,8 +1,9 @@
 /* Hub PN Manager — Leopards Bulk Reports fetch (Column C · cn,).
  * Sends Column C values to https://leopardsweb.com/leop/CMS/CodReports in
- * chunks (default 45,000) using the two bulk-report request templates:
- *   Type 4: slidervalue=false
- *   Type 5: slidervalue=true + slidervalue=false
+ * chunks (default 45,000) using the two captured Current Status (type=5)
+ * request templates:
+ *   Type 4 (MIS off): type=5, slidervalue=false
+ *   Type 5 (MIS on):  type=5, slidervalue=true + slidervalue=false
  * with cnsStr, type, from, to, city, file, city2 fields.
  *
  * Because leopardsweb.com does not send CORS headers and its login session
@@ -148,10 +149,10 @@
     if (chunkSize > MAX_CHUNK) chunkSize = MAX_CHUNK;
     var types = [];
     if ($("leopardsType4") && $("leopardsType4").checked) {
-      types.push({ type: "4", slidervalues: ["false"], label: "Type 4" });
+      types.push({ type: "5", slidervalues: ["false"], label: "Type 4 (MIS off)", fileTag: "4" });
     }
     if ($("leopardsType5") && $("leopardsType5").checked) {
-      types.push({ type: "5", slidervalues: ["true", "false"], label: "Type 5" });
+      types.push({ type: "5", slidervalues: ["true", "false"], label: "Type 5 (MIS on)", fileTag: "5" });
     }
     return {
       scope: $("leopardsScope") && $("leopardsScope").value === "filtered" ? "filtered" : "all",
@@ -323,6 +324,7 @@
           chunkCount: chunks.length,
           count: counts[ci],
           type: t.type,
+          fileTag: t.fileTag || t.type,
           typeLabel: t.label,
           slidervalues: t.slidervalues.slice(),
           cnsStr: chunks[ci],
@@ -377,10 +379,11 @@
   }
 
   function responseFilename(req, cd, ct) {
+    var tag = req.fileTag || req.type;
     var server = safeName(filenameFromDisposition(cd));
-    if (server) return "t" + req.type + "-c" + pad2(req.chunkNo) + "-" + server;
+    if (server) return "t" + tag + "-c" + pad2(req.chunkNo) + "-" + server;
     var fromPart = String(req.from || "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-    return "leopards-t" + req.type + "-chunk-" + pad2(req.chunkNo) + "-of-" + pad2(req.chunkCount) +
+    return "leopards-t" + tag + "-chunk-" + pad2(req.chunkNo) + "-of-" + pad2(req.chunkCount) +
       (fromPart ? "-" + fromPart : "") + "." + extFor(ct);
   }
 
@@ -674,7 +677,7 @@
       counts: meta.counts,
       from: meta.from,
       to: meta.to,
-      types: meta.types.map(function (t) { return { type: t.type, slidervalues: t.slidervalues, label: t.label }; }),
+      types: meta.types.map(function (t) { return { type: t.type, slidervalues: t.slidervalues, label: t.label, fileTag: t.fileTag || t.type }; }),
     };
     function jsLiteral(value) {
       return JSON.stringify(value)
@@ -711,6 +714,7 @@
       "  var API = \"https://leopardsweb.com/leop/CMS/CodReports\";",
       "  var LOGIN_URL = \"https://leopardsweb.com/leop/\";",
       "  var INDEX_URL = \"https://leopardsweb.com/leop/CMS/CodReports/Index\";",
+      "  var TICKETS_URL = \"https://leopardsweb.com/leop/CMS/EscalatedTickets/Mine\";",
       dataDecl,
       "  function pad2(n) { return String(n).padStart(2, \"0\"); }",
       "  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }",
@@ -764,6 +768,13 @@
       "      if (!res.ok) return false;",
       "      var html = await res.text();",
       "      if (loginPageHtml(html)) return false;",
+      "      var t = await fetch(TICKETS_URL + \"?_=\" + Date.now(), {",
+      "        credentials: \"include\",",
+      "        headers: { \"Accept\": \"application/json, text/javascript, */*; q=0.01\", \"X-Requested-With\": \"XMLHttpRequest\" }",
+      "      });",
+      "      if (t.redirected && !/EscalatedTickets/i.test(t.url || \"\")) return false;",
+      "      var tt = await t.text();",
+      "      if (loginPageHtml(tt)) return false;",
       "      return true;",
       "    } catch (e) { return false; }",
       "  }",
@@ -897,7 +908,7 @@
       "    var requests = [];",
       "    for (var ci = 0; ci < chunks.length; ci++) {",
       "      for (var ti = 0; ti < META.types.length; ti++) {",
-      "        requests.push({ cnsStr: chunks[ci], count: META.counts[ci], chunkNo: ci + 1, chunkCount: chunks.length, type: META.types[ti].type, slidervalues: META.types[ti].slidervalues, typeLabel: META.types[ti].label });",
+      "        requests.push({ cnsStr: chunks[ci], count: META.counts[ci], chunkNo: ci + 1, chunkCount: chunks.length, type: META.types[ti].type, fileTag: META.types[ti].fileTag || META.types[ti].type, slidervalues: META.types[ti].slidervalues, typeLabel: META.types[ti].label });",
       "      }",
       "    }",
       "    var ok = 0, fail = 0, empty = 0, loginBlocked = false;",
@@ -945,7 +956,8 @@
       "            console.warn(\"Leopards Bulk Fetch: empty/warning \" + (i + 1) + \"/\" + requests.length + \" — \" + srvMsg);",
       "          } else {",
       "            var server = safeName(filenameFromDisposition(cd));",
-      "            var fileName = server ? (\"t\" + req.type + \"-c\" + pad2(req.chunkNo) + \"-\" + server) : (\"leopards-t\" + req.type + \"-chunk-\" + pad2(req.chunkNo) + \"-of-\" + pad2(req.chunkCount) + \".\" + extFor(ct));",
+      "            var tag = req.fileTag || req.type;",
+      "            var fileName = server ? (\"t\" + tag + \"-c\" + pad2(req.chunkNo) + \"-\" + server) : (\"leopards-t\" + tag + \"-chunk-\" + pad2(req.chunkNo) + \"-of-\" + pad2(req.chunkCount) + \".\" + extFor(ct));",
       "            trigDownload(blob, fileName);",
       "            ok++;",
       "            console.log(\"Leopards Bulk Fetch: OK \" + (i + 1) + \"/\" + requests.length + \" → \" + fileName + \" (\" + blob.size + \" bytes)\");",
@@ -1214,6 +1226,21 @@ function Invoke-PortalLogin([string]$email, [string]$password, [string]$jar, [st
     if ($errMsg) { $result.error = $errMsg } else { $result.error = 'Login confirm nahi hua - email/password check karein.' }
     return $result
   }
+
+  $ticketsResp = Join-Path $workDir 'tickets.json'
+  $ticketsUrl = 'https://leopardsweb.com/leop/CMS/EscalatedTickets/Mine?_=' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $curlArgs = @('-sS', '-L', '--max-time', '60', '-c', $jar, '-b', $jar,
+    '-H', 'X-Requested-With: XMLHttpRequest',
+    '-H', 'Accept: application/json, text/javascript, */*; q=0.01',
+    '-o', $ticketsResp, '-w', '%{http_code}', $ticketsUrl)
+  $codeOut = & curl.exe @curlArgs 2>$null
+  $ticketsText = ''
+  if (Test-Path -LiteralPath $ticketsResp) { $ticketsText = [System.IO.File]::ReadAllText($ticketsResp) }
+  if (Test-LoginPage $ticketsText) {
+    $errMsg = Get-LoginError $loginRespHtml
+    if ($errMsg) { $result.error = $errMsg } else { $result.error = 'Login confirm nahi hua - email/password check karein.' }
+    return $result
+  }
   $result.ok = $true
   return $result
 }
@@ -1300,6 +1327,8 @@ try {
       $seq++
       $t = $types[$ti]
       $type = [string]$t.type
+      $fileTag = [string]$t.fileTag
+      if (-not $fileTag) { $fileTag = $type }
       $label = [string]$t.label
       $count = [string]$counts[$ci]
       $chunkNo = $ci + 1
@@ -1347,9 +1376,9 @@ try {
       }
       $serverName = Sanitize-Name (Get-DispositionFilename $cd)
       if ($serverName) {
-        $fileName = 't' + $type + '-c' + $chunkNoTxt + '-' + $serverName
+        $fileName = 't' + $fileTag + '-c' + $chunkNoTxt + '-' + $serverName
       } else {
-        $fileName = 'leopards-t' + $type + '-chunk-' + $chunkNoTxt + '-of-' + $chunks.Count.ToString('00') + '.' + (Get-Ext $ct)
+        $fileName = 'leopards-t' + $fileTag + '-chunk-' + $chunkNoTxt + '-of-' + $chunks.Count.ToString('00') + '.' + (Get-Ext $ct)
       }
       $dest = Join-Path $outDir $fileName
       Copy-Item -LiteralPath $resp -Destination $dest -Force
@@ -1476,7 +1505,7 @@ try {
         counts: built.counts,
         from: opts.from,
         to: opts.to,
-        types: opts.types.map(function (t) { return { type: t.type, slidervalues: t.slidervalues, label: t.label }; }),
+        types: opts.types.map(function (t) { return { type: t.type, slidervalues: t.slidervalues, label: t.label, fileTag: t.fileTag || t.type }; }),
       };
       var json = JSON.stringify(payload);
       var b64 = await gzipBase64(json);
