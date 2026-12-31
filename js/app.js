@@ -1122,6 +1122,333 @@
     }
   }
 
+  /* ============================================================
+   * Bulk Remove Rows
+   * ============================================================ */
+  let bulkRemoveBusy = false;
+  let bulkRemovePlan = null;
+  let bulkRemoveTimer = null;
+
+  function bulkRemoveSelectedMode() {
+    const el = document.querySelector('input[name="bulkRemoveMode"]:checked');
+    return el ? el.value : "list";
+  }
+  function bulkRemoveSelectedCol() {
+    const sel = $("bulkRemoveColSelect");
+    return sel && sel.value !== "" ? Number(sel.value) : -1;
+  }
+  function bulkMatchKey(v) {
+    return String(v == null ? "" : v).trim().replace(/,$/, "").trim().toUpperCase();
+  }
+  function bulkRemoveListValues() {
+    const ta = $("bulkRemoveValues");
+    if (!ta) return [];
+    const seen = new Set();
+    const out = [];
+    const parts = String(ta.value || "").split(/[\s,;]+/);
+    for (let i = 0; i < parts.length; i++) {
+      const raw = parts[i].trim();
+      if (!raw) continue;
+      const key = bulkMatchKey(raw);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, label: raw });
+    }
+    return out;
+  }
+  function setBulkRemoveMsg(text, cls) {
+    const el = $("bulkRemoveMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+  function populateBulkRemoveCols() {
+    const sel = $("bulkRemoveColSelect");
+    if (!sel) return;
+    sel.innerHTML = engine.cols.map((col, i) =>
+      `<option value="${i}">${esc(colX(i))} · ${esc(col.header || "(blank)")} (#${i})</option>`
+    ).join("");
+    if (IDX.cn !== undefined && IDX.cn >= 0) sel.value = String(IDX.cn);
+    else sel.value = "0";
+  }
+  function refreshBulkRemoveCounts() {
+    const fEl = $("bulkRemoveFilteredCount");
+    const aEl = $("bulkRemoveAllCount");
+    if (fEl) fEl.textContent = `(${fmtInt(state.refs.length)} rows)`;
+    if (aEl) aEl.textContent = `(${fmtInt(engine.rowCount())} rows)`;
+  }
+  function bulkAllActiveRefs() {
+    const out = [];
+    const del = engine.deleted || new Set();
+    const pubDel = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (del.has(i) || pubDel.has(i)) continue;
+      out.push(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) out.push(engine.nBase + li);
+    return out;
+  }
+  function bulkPreviewRow(ref) {
+    const cCn = IDX.cn !== undefined && IDX.cn >= 0 ? IDX.cn : engine.findCol("cn");
+    const cSt = IDX.status !== undefined && IDX.status >= 0 ? IDX.status : engine.findCol("status");
+    const cHub = engine.findCol("main station");
+    return {
+      ref,
+      cn: cCn >= 0 ? String(engine.getValue(ref, cCn) || "") : "",
+      status: cSt >= 0 ? String(engine.getValue(ref, cSt) || "") : "",
+      hub: cHub >= 0 ? String(engine.getValue(ref, cHub) || "") : "",
+      source: engine.isLocal(ref) ? "Local added" : "Base",
+    };
+  }
+
+  function computeBulkRemovePlan() {
+    const mode = bulkRemoveSelectedMode();
+    const col = bulkRemoveSelectedCol();
+    const deleteRefs = [];
+    const preview = [];
+    let candidates;
+    let targetValues = null;
+    let scopeRows = 0;
+    let matchedRows = 0;
+    let protectedCount = 0;
+    let unmatchedValues = [];
+
+    if (mode === "filtered") {
+      candidates = state.refs.slice();
+    } else if (mode === "all") {
+      candidates = bulkAllActiveRefs();
+    } else {
+      if (col < 0 || !engine.cols[col]) return null;
+      targetValues = bulkRemoveListValues();
+      if (!targetValues.length) {
+        return {
+          mode, col, scopeRows: 0, matchedRows: 0, deleteRefs: [],
+          protectedCount: 0, unmatchedValues: [], preview: [],
+          listValues: 0, targetValues: [],
+        };
+      }
+      const targetKeys = new Set(targetValues.map((v) => v.key));
+      candidates = bulkAllActiveRefs();
+      const matchedKeys = new Set();
+      for (let i = 0; i < candidates.length; i++) {
+        const ref = candidates[i];
+        const key = bulkMatchKey(engine.getValue(ref, col));
+        if (!targetKeys.has(key)) continue;
+        scopeRows++;
+        matchedKeys.add(key);
+        const isProtected = engine.isPublishedLocal(ref) || engine.isPublishedDeletedBase(ref);
+        if (isProtected) {
+          protectedCount++;
+          continue;
+        }
+        deleteRefs.push(ref);
+        if (preview.length < 25) preview.push(bulkPreviewRow(ref));
+      }
+      unmatchedValues = targetValues.filter((v) => !matchedKeys.has(v.key)).map((v) => v.label);
+      return {
+        mode, col, scopeRows: candidates.length, matchedRows: scopeRows, deleteRefs,
+        protectedCount, unmatchedValues, preview,
+        listValues: targetValues.length, targetValues,
+      };
+    }
+
+    scopeRows = candidates.length;
+    for (let i = 0; i < candidates.length; i++) {
+      const ref = candidates[i];
+      matchedRows++;
+      const isProtected = engine.isPublishedLocal(ref) || engine.isPublishedDeletedBase(ref);
+      if (isProtected) {
+        protectedCount++;
+        continue;
+      }
+      deleteRefs.push(ref);
+      if (preview.length < 25) preview.push(bulkPreviewRow(ref));
+    }
+    return {
+      mode, col, scopeRows, matchedRows, deleteRefs, protectedCount,
+      unmatchedValues, preview, listValues: 0, targetValues: [],
+    };
+  }
+
+  function renderBulkRemovePlan() {
+    const plan = bulkRemovePlan;
+    const sumEl = $("bulkRemoveSummary");
+    const sec = $("bulkRemovePreviewSection");
+    const wrap = $("bulkRemovePreviewWrap");
+    const countEl = $("bulkRemovePreviewCount");
+    const btn = $("bulkRemoveGoBtn");
+    const note = $("bulkRemoveFootNote");
+    const confirmEl = $("bulkRemoveConfirm");
+    const listBlock = $("bulkRemoveListBlock");
+    const listCount = $("bulkRemoveListCount");
+    if (listBlock) listBlock.hidden = (bulkRemoveSelectedMode() !== "list");
+    if (!plan || !sumEl || !btn) return;
+    const confirmed = !!(confirmEl && confirmEl.checked);
+    const n = plan.deleteRefs.length;
+    const col = plan.col >= 0 ? engine.cols[plan.col] : null;
+    const colLabel = col ? `${colX(plan.col)} · ${col.header || "(blank)"}` : "—";
+    if (listCount) {
+      listCount.textContent = bulkRemoveSelectedMode() === "list"
+        ? `${fmtInt(plan.listValues || 0)} unique value(s) list me hain · match column ${colLabel}`
+        : "";
+    }
+    const chips = [];
+    if (plan.mode === "list") {
+      chips.push(`<span class="pub-chip add">${fmtInt(plan.matchedRows)} matching rows</span>`);
+      chips.push(`<span class="pub-chip del">${fmtInt(n)} rows delete hongi</span>`);
+      if (plan.unmatchedValues.length) {
+        chips.push(`<span class="pub-chip">${fmtInt(plan.unmatchedValues.length)} values unmatched</span>`);
+      }
+    } else {
+      chips.push(`<span class="pub-chip add">${fmtInt(plan.matchedRows)} rows in scope</span>`);
+      chips.push(`<span class="pub-chip del">${fmtInt(n)} rows delete hongi</span>`);
+    }
+    if (plan.protectedCount) {
+      chips.push(`<span class="pub-chip">${fmtInt(plan.protectedCount)} published rows protected (skip)</span>`);
+    }
+    let noteText = "";
+    if (plan.mode === "list" && (plan.listValues || 0) === 0) {
+      noteText = "Neeche values list paste karein — matching rows ka preview yahan dikhega.";
+    } else if (plan.mode === "list" && plan.unmatchedValues.length) {
+      const shown = plan.unmatchedValues.slice(0, 10).join(", ");
+      noteText = `Unmatched values: ${esc(shown)}` +
+        (plan.unmatchedValues.length > 10 ? ` … +${fmtInt(plan.unmatchedValues.length - 10)} more` : "");
+    } else if (!n) {
+      noteText = plan.mode === "list"
+        ? "Koi deletable matching row nahi mili."
+        : "Scope me koi deletable row nahi hai.";
+    }
+    sumEl.innerHTML = chips.join("") +
+      `<span class="muted">Mode: ${plan.mode === "list" ? `Pasted list (${esc(colLabel)})` : plan.mode === "filtered" ? "Current filtered result" : "Poora table"} · ` +
+      `rows local delete hongi · <strong>Reset local changes</strong> se reversible jab tak publish na karein.</span>`;
+    if (sec && wrap) {
+      if (!plan.preview.length && plan.mode !== "list" && !n) {
+        sec.hidden = true;
+        wrap.innerHTML = "";
+      } else if (!plan.preview.length) {
+        sec.hidden = true;
+        wrap.innerHTML = "";
+      } else {
+        sec.hidden = false;
+        if (countEl) {
+          countEl.textContent = `(first ${fmtInt(plan.preview.length)} of ${fmtInt(n)} deletable rows)`;
+        }
+        wrap.innerHTML = `<table class="data-table simple"><thead><tr>` +
+          `<th>#</th><th>CN</th><th>Status</th><th>Main Station</th><th>Source</th>` +
+          `</tr></thead><tbody>` +
+          plan.preview.map((r, i) =>
+            `<tr><td>${fmtInt(i + 1)}</td><td>${esc(r.cn || "—")}</td>` +
+            `<td>${esc(r.status || "—")}</td><td>${esc(r.hub || "—")}</td>` +
+            `<td>${esc(r.source)}</td></tr>`
+          ).join("") +
+          `</tbody></table>`;
+      }
+    }
+    if (note) {
+      note.innerHTML = noteText || (n
+        ? `${fmtInt(n)} rows local delete hongi · published rows protected hain · Reset se reversible`
+        : "");
+    }
+    btn.disabled = bulkRemoveBusy || n === 0 || !confirmed;
+    btn.textContent = bulkRemoveBusy ? "Removing…" : (n ? `Remove ${fmtInt(n)} Rows` : "Remove Rows");
+  }
+
+  function computeAndRenderBulkRemovePlan() {
+    try {
+      bulkRemovePlan = computeBulkRemovePlan();
+      setBulkRemoveMsg("", "");
+      renderBulkRemovePlan();
+    } catch (err) {
+      console.error(err);
+      bulkRemovePlan = null;
+      setBulkRemoveMsg("Bulk remove preview failed: " + (err && err.message ? err.message : String(err)), "err");
+    }
+  }
+
+  function scheduleBulkRemovePlan() {
+    clearTimeout(bulkRemoveTimer);
+    const confirmEl = $("bulkRemoveConfirm");
+    if (confirmEl) confirmEl.checked = false;
+    if (!bulkRemoveBusy) setBulkRemoveMsg("Calculating matching rows…", "");
+    const btn = $("bulkRemoveGoBtn");
+    if (btn) btn.disabled = true;
+    bulkRemoveTimer = setTimeout(() => {
+      if (!isModalOpen($("bulkRemoveModal")) || bulkRemoveBusy) return;
+      computeAndRenderBulkRemovePlan();
+    }, 80);
+  }
+
+  function openBulkRemoveModal() {
+    if (!engine.cols.length) return;
+    bulkRemoveBusy = false;
+    populateBulkRemoveCols();
+    const listRadio = document.querySelector('input[name="bulkRemoveMode"][value="list"]');
+    if (listRadio) listRadio.checked = true;
+    const ta = $("bulkRemoveValues");
+    if (ta) ta.value = "";
+    const confirmEl = $("bulkRemoveConfirm");
+    if (confirmEl) confirmEl.checked = false;
+    refreshBulkRemoveCounts();
+    setBulkRemoveMsg("", "");
+    const btn = $("bulkRemoveGoBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "Remove Rows"; }
+    const sec = $("bulkRemovePreviewSection");
+    if (sec) sec.hidden = true;
+    const sum = $("bulkRemoveSummary");
+    if (sum) sum.innerHTML = "";
+    const note = $("bulkRemoveFootNote");
+    if (note) note.textContent = "";
+    const block = $("bulkRemoveListBlock");
+    if (block) block.hidden = false;
+    bulkRemovePlan = null;
+    openModal($("bulkRemoveModal"));
+    computeAndRenderBulkRemovePlan();
+  }
+
+  function closeBulkRemoveModal() {
+    if (bulkRemoveBusy) return;
+    clearTimeout(bulkRemoveTimer);
+    closeModal($("bulkRemoveModal"));
+    bulkRemovePlan = null;
+  }
+
+  async function runBulkRemove() {
+    if (bulkRemoveBusy) return;
+    const plan = bulkRemovePlan;
+    const confirmEl = $("bulkRemoveConfirm");
+    if (!plan || !plan.deleteRefs.length) {
+      toast("Koi deletable row nahi mili.");
+      return;
+    }
+    if (!confirmEl || !confirmEl.checked) {
+      setBulkRemoveMsg("Pehle confirmation checkbox tick karein.", "warn");
+      return;
+    }
+    bulkRemoveBusy = true;
+    const btn = $("bulkRemoveGoBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "Removing…"; }
+    setBulkRemoveMsg(`Removing ${fmtInt(plan.deleteRefs.length)} rows…`, "");
+    try {
+      const res = await engine.deleteRows(plan.deleteRefs);
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: true });
+      refreshInsightViews();
+      bulkRemoveBusy = false;
+      clearTimeout(bulkRemoveTimer);
+      closeModal($("bulkRemoveModal"));
+      bulkRemovePlan = null;
+      toast(`${fmtInt(res.deleted)} rows removed ✓` +
+        (res.skipped ? ` · ${fmtInt(res.skipped)} skipped` : ""));
+    } catch (err) {
+      console.error(err);
+      bulkRemoveBusy = false;
+      setBulkRemoveMsg("Bulk remove failed: " + (err && err.message ? err.message : String(err)), "err");
+      if (btn) { btn.disabled = false; btn.textContent = `Remove ${fmtInt(plan.deleteRefs.length)} Rows`; }
+    }
+  }
+
   /* Refresh dashboard / last-activity pivots when their view is currently visible. */
   function refreshInsightViews() {
     const dashView = document.getElementById("view-dashboard");
@@ -2356,6 +2683,21 @@
       if (e.target && e.target.name === "dedupeScope") scheduleDedupePlan();
     });
 
+    /* bulk remove modal */
+    $("bulkRemoveBtn").addEventListener("click", openBulkRemoveModal);
+    $("bulkRemoveClose").addEventListener("click", closeBulkRemoveModal);
+    $("bulkRemoveCancel").addEventListener("click", closeBulkRemoveModal);
+    $("bulkRemoveGoBtn").addEventListener("click", runBulkRemove);
+    $("bulkRemoveColSelect").addEventListener("change", () => { refreshBulkRemoveCounts(); scheduleBulkRemovePlan(); });
+    $("bulkRemoveValues").addEventListener("input", scheduleBulkRemovePlan);
+    $("bulkRemoveConfirm").addEventListener("change", renderBulkRemovePlan);
+    $("bulkRemoveModal").addEventListener("change", (e) => {
+      if (e.target && e.target.name === "bulkRemoveMode") {
+        refreshBulkRemoveCounts();
+        scheduleBulkRemovePlan();
+      }
+    });
+
     /* columns modal */
     $("columnsBtn").addEventListener("click", openColumnsModal);
     $("columnsClose").addEventListener("click", () => closeModal($("columnsModal")));
@@ -2499,6 +2841,7 @@
     $("rowModal").addEventListener("click", (e) => { if (e.target === $("rowModal")) closeRowModal(); });
     $("publishModal").addEventListener("click", (e) => { if (e.target === $("publishModal")) closePublishModal(); });
     $("dedupeModal").addEventListener("click", (e) => { if (e.target === $("dedupeModal")) closeDedupeModal(); });
+    $("bulkRemoveModal").addEventListener("click", (e) => { if (e.target === $("bulkRemoveModal")) closeBulkRemoveModal(); });
     $("columnsModal").addEventListener("click", (e) => { if (e.target === $("columnsModal")) closeModal($("columnsModal")); });
     $("importModal").addEventListener("click", (e) => { if (e.target === $("importModal")) closeImportModal(); });
     $("exportModal").addEventListener("click", (e) => { if (e.target === $("exportModal")) closeExportModal(); });
@@ -2509,6 +2852,7 @@
       if (isModalOpen($("rowModal"))) closeRowModal();
       else if (isModalOpen($("publishModal"))) closePublishModal();
       else if (isModalOpen($("dedupeModal"))) closeDedupeModal();
+      else if (isModalOpen($("bulkRemoveModal"))) closeBulkRemoveModal();
       else if (isModalOpen($("columnsModal"))) closeModal($("columnsModal"));
       else if (isModalOpen($("importModal"))) closeImportModal();
       else if (isModalOpen($("exportModal"))) closeExportModal();

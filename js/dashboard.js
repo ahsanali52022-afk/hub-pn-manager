@@ -200,7 +200,9 @@
     const bucketLabels = new Map();  // l.a rang key -> observed label
     let grandTotal = 0;
     const match = (ref) => {
-      if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return;
+      const st = pivotRowValue(engine, ref, cStatus).trim();
+      if (st === LAST_ACTIVITY_CLOSED_STATUS) return;
+      if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(st)) return;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return;
       const aiRaw = pivotRowValue(engine, ref, cAi);
       const key = lastActivityBucketKey(aiRaw);
@@ -347,10 +349,15 @@
     const pubDeletedSet = engine.pubDeleted || new Set();
     for (let i = 0; i < engine.nBase; i++) {
       if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      if (engine.isHiddenStatus && engine.isHiddenStatus(i)) continue;
       out.push(i);
     }
     const local = engine.local || [];
-    for (let li = 0; li < local.length; li++) out.push(engine.nBase + li);
+    for (let li = 0; li < local.length; li++) {
+      const ref = engine.nBase + li;
+      if (engine.isHiddenStatus && engine.isHiddenStatus(ref)) continue;
+      out.push(ref);
+    }
     return out;
   }
   function drillSpecForPayload(engine, payload) {
@@ -647,6 +654,8 @@
 
     function processRow(isLocal, i, ed) {
       const rv = isLocal ? (d) => rvLocal(d, i) : (d) => rvBase(d, i, ed);
+      const rowStatus = rv(D.status);
+      if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(rowStatus)) return;
       totalRows++;
 
       const cn = rv(D.cn);
@@ -674,7 +683,7 @@
         if (Number.isFinite(dn)) depositSum += dn;
       }
 
-      const status = rv(D.status);
+      const status = rowStatus;
       if (D.status && status !== "") D.status.fill++;
       bump(statusMap, status, amt);
 
@@ -1673,8 +1682,10 @@
     const statusWanted = opts.status != null ? String(opts.status) : null;
     const out = [];
     const match = (ref) => {
-      if (!PIVOT_STATUS_SET.has(pivotRowValue(engine, ref, cStatus))) return false;
-      if (statusWanted !== null && pivotRowValue(engine, ref, cStatus) !== statusWanted) return false;
+      const st = pivotRowValue(engine, ref, cStatus);
+      if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(st)) return false;
+      if (!PIVOT_STATUS_SET.has(st)) return false;
+      if (statusWanted !== null && st !== statusWanted) return false;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
       if (pivotRowValue(engine, ref, cYear).trim() !== year) return false;
       if (monthWanted && pivotRowValue(engine, ref, cMonth).trim() !== monthWanted) return false;
@@ -1726,7 +1737,9 @@
     const allowedHubs = Array.isArray(opts.hubs) ? new Set(opts.hubs.map(String)) : null;
     const out = [];
     const match = (ref) => {
-      if (pivotRowValue(engine, ref, cStatus).trim() === LAST_ACTIVITY_CLOSED_STATUS) return false;
+      const st = pivotRowValue(engine, ref, cStatus).trim();
+      if (st === LAST_ACTIVITY_CLOSED_STATUS) return false;
+      if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(st)) return false;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
       const aiKey = lastActivityBucketKey(pivotRowValue(engine, ref, cAi));
       if (bucketKey !== null) {

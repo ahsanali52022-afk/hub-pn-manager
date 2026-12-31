@@ -23,6 +23,12 @@
     return String(v == null ? "" : v).trim().replace(/,$/, "").toUpperCase();
   }
 
+  // Shipment statuses that are hidden from every table / analysis view.
+  const HIDDEN_STATUSES = { DS: 1, DV: 1 };
+  function isHiddenStatusValue(v) {
+    return !!HIDDEN_STATUSES[String(v == null ? "" : v).trim().toUpperCase()];
+  }
+
   function toLower(v) {
     return v == null ? "" : String(v).toLowerCase();
   }
@@ -585,8 +591,46 @@
     nCols() { return this.cols.length; }
 
     rowCount() {
-      return this.nBase - this.deletedBaseCount() + this.local.length;
+      const stCol = this.colIndex ? this.colIndex.status : -1;
+      if (stCol === undefined || stCol < 0 || !this.cols[stCol]) {
+        return this.nBase - this.deletedBaseCount() + this.local.length;
+      }
+      const col = this.cols[stCol];
+      const sDict = col.dict;
+      let hiddenIds = null;
+      for (let di = 1; di < sDict.length; di++) {
+        if (isHiddenStatusValue(sDict[di])) {
+          if (!hiddenIds) hiddenIds = new Set();
+          hiddenIds.add(di);
+        }
+      }
+      let count = 0;
+      const deleted = this.deleted, pubDeleted = this.pubDeleted, edits = this.edits;
+      for (let i = 0; i < this.nBase; i++) {
+        if (deleted.has(i) || pubDeleted.has(i)) continue;
+        if (hiddenIds && hiddenIds.has(col.ids[i])) {
+          // An edit may have changed the status away from DS/DV.
+          if (!edits.has(i) || this.isHiddenStatus(i)) continue;
+        } else if (edits.has(i) && this.isHiddenStatus(i)) {
+          continue;
+        }
+        count++;
+      }
+      for (let li = 0; li < this.local.length; li++) {
+        if (this.isHiddenStatus(this.nBase + li)) continue;
+        count++;
+      }
+      return count;
     }
+
+    /** True when the row's status (Column P) is DS or DV (hidden everywhere). */
+    isHiddenStatus(ref) {
+      const c = this.colIndex && this.colIndex.status;
+      if (c === undefined || c < 0) return false;
+      return isHiddenStatusValue(this.getValue(ref, c));
+    }
+
+    isHiddenStatusValue(v) { return isHiddenStatusValue(v); }
 
     deletedBaseCount() {
       if (!this.pubDeleted.size) return this.deleted.size;
@@ -708,19 +752,21 @@
 
     uniqueFilterValues(c, extraSets) {
       const col = this.cols[c];
+      const hideStatus = c === (this.colIndex && this.colIndex.status);
       const set = new Set();
       for (let i = 1; i < col.dict.length; i++) {
         const v = col.dict[i];
-        if (v !== "") set.add(v);
+        if (v !== "" && !(hideStatus && isHiddenStatusValue(v))) set.add(v);
       }
       // include values from local rows / edits
       for (const lr of this.local) {
         const v = lr.values[c];
-        if (v) set.add(v);
+        if (v && !(hideStatus && isHiddenStatusValue(v))) set.add(v);
       }
       if (this.edits.size) {
         for (const ed of this.edits.values()) {
-          if (Object.prototype.hasOwnProperty.call(ed, c) && ed[c]) set.add(ed[c]);
+          if (Object.prototype.hasOwnProperty.call(ed, c) && ed[c] &&
+              !(hideStatus && isHiddenStatusValue(ed[c]))) set.add(ed[c]);
         }
       }
       const arr = Array.from(set);
@@ -1391,16 +1437,31 @@
       const deleted = this.deleted;
       const pubDeleted = this.pubDeleted;
       const hasFilters = quick.length > 0 || colFilters.length > 0 || tokens.length > 0;
+      const stCol = this.colIndex ? this.colIndex.status : -1;
+      let hiddenStatusIds = null;
+      if (stCol >= 0 && this.cols[stCol]) {
+        const sDict = this.cols[stCol].dict;
+        for (let di = 1; di < sDict.length; di++) {
+          if (isHiddenStatusValue(sDict[di])) {
+            if (!hiddenStatusIds) hiddenStatusIds = new Set();
+            hiddenStatusIds.add(di);
+          }
+        }
+      }
+      const stIds = hiddenStatusIds ? this.cols[stCol].ids : null;
       let out = [];
 
       if (!hasFilters) {
-        out = new Array(Math.max(0, n - this.deletedBaseCount()));
+        out = new Array(n);
         let k = 0;
-        if (deleted.size === 0 && pubDeleted.size === 0) {
+        if (deleted.size === 0 && pubDeleted.size === 0 && edits.size === 0 && !hiddenStatusIds) {
           for (let i = 0; i < n; i++) out[k++] = i;
         } else {
           for (let i = 0; i < n; i++) {
-            if (!deleted.has(i) && !pubDeleted.has(i)) out[k++] = i;
+            if (deleted.has(i) || pubDeleted.has(i)) continue;
+            if (hiddenStatusIds && stIds && hiddenStatusIds.has(stIds[i])) continue;
+            if (edits.size && this.isHiddenStatus(i)) continue;
+            out[k++] = i;
           }
         }
         out.length = k;
@@ -1408,7 +1469,10 @@
         const mask = new Uint8Array(n);
         let alive = 0;
         for (let i = 0; i < n; i++) {
-          if (!deleted.has(i) && !pubDeleted.has(i) && !edits.has(i)) { mask[i] = 1; alive++; }
+          if (!deleted.has(i) && !pubDeleted.has(i) && !edits.has(i) &&
+              !(hiddenStatusIds && stIds && hiddenStatusIds.has(stIds[i]))) {
+            mask[i] = 1; alive++;
+          }
         }
         // quick equality filters (single value, ya values array = OR within column)
         for (let k = 0; k < quick.length && alive > 0; k++) {
@@ -1485,11 +1549,13 @@
       if (hasFilters && edits.size) {
         for (const idx of edits.keys()) {
           if (deleted.has(idx) || pubDeleted.has(idx)) continue;
+          if (this.isHiddenStatus(idx)) continue;
           if (this._matchesGeneric(idx, quick, colFilters, tokens)) out.push(idx);
         }
       }
       for (let li = 0; li < this.local.length; li++) {
         const ref = n + li;
+        if (this.isHiddenStatus(ref)) continue;
         if (!hasFilters || this._matchesGeneric(ref, quick, colFilters, tokens)) out.push(ref);
       }
 

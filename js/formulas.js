@@ -123,7 +123,12 @@
     m = SLASH_DMY_RE.exec(s);
     if (m) {
       let a = +m[1], b = +m[2];
-      const serial = ymdToSerial(+m[3], b, a);
+      const year = +m[3];
+      // Slash dates may be DD/MM/YYYY (existing data) or US M/D/YYYY
+      // (e.g. 12/29/2026 18:41, 12/15/2026). Try day-first first, then
+      // month-first when day-first is not a valid calendar date.
+      let serial = ymdToSerial(year, b, a);
+      if (serial === null) serial = ymdToSerial(year, a, b);
       if (serial === null) return "#VALUE!";
       if (m[4] !== undefined) {
         const hh = +m[4], mi = +m[5], ss = m[6] ? +m[6] : 0;

@@ -554,7 +554,7 @@
       meta.textContent =
         "Live all sheet · " + fmtInt(model.hubs.length) + " stations · " + fmtInt(model.totals.total) +
         " CNs · " + (filtersActive ? fmtInt(fCount) + " filter(s) active" : "full data") +
-        " · status CL excluded · 0–3 days excluded · updated " + clockText(computedAt);
+        " · status CL, DS, DV excluded · 0–3 days excluded · updated " + clockText(computedAt);
     }
     if (showing) {
       showing.textContent = "Showing " + fmtInt(view.hubs.length) + " of " + fmtInt(model.hubs.length) +

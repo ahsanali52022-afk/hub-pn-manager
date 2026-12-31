@@ -628,10 +628,11 @@
     var courierMap = new Map();
 
     function processRef(ref) {
+      var status = val(ref, cStatus).trim();
+      if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(status)) return;
       var amt = parseMoney(val(ref, cAmt));
       var dep = parseMoney(val(ref, cDep));
       var out = amt - dep;
-      var status = val(ref, cStatus).trim();
       var month = val(ref, cMonth).trim();
       var hub = val(ref, cHub).trim();
       var brand = val(ref, cBrand).trim();
@@ -1102,10 +1103,15 @@
     var pubDeleted = engine.pubDeleted || new Set();
     for (var i = 0; i < engine.nBase; i++) {
       if (deleted.has(i) || pubDeleted.has(i)) continue;
+      if (engine.isHiddenStatus && engine.isHiddenStatus(i)) continue;
       out.push(i);
     }
     var local = engine.local || [];
-    for (var li = 0; li < local.length; li++) out.push(engine.nBase + li);
+    for (var li = 0; li < local.length; li++) {
+      var ref = engine.nBase + li;
+      if (engine.isHiddenStatus && engine.isHiddenStatus(ref)) continue;
+      out.push(ref);
+    }
     return out;
   }
 
@@ -1134,6 +1140,7 @@
     if (cond === "deposit") return dep > 0;
     if (cond === "pending") return (amt - dep) > 0;
     var st = rawVal(engine, map.P, ref);
+    if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(st)) return false;
     if (cond === "delivered") return st === "DV";
     if (cond === "returned") return st === "RO";
     if (cond === "closed") return st === "CL";
