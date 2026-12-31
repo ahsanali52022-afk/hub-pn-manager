@@ -1,7 +1,7 @@
 /* Hub PN Manager — Last Activity pivot (live from the "all" sheet database).
  * Mirrors the workbook "last activity" pivot: Count of cn, Row Labels = Column
  * BB main station, Column Labels = Column AI l.a rang (4 Days .. 15 Days Plus
- * + #N/A), status CL excluded. Recomputed from window.hubpnEngine (base +
+ * + No Activity), status CL excluded. Recomputed from window.hubpnEngine (base +
  * local + published overlay) so local edits/adds/deletes update it live.
  * Full filters (search, status, origin, destination, month, year, type,
  * brand, ageing, pick date, amount, all-column multi-select) filter both the

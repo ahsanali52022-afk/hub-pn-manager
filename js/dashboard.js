@@ -106,11 +106,11 @@
 
   /* Last Activity pivot (live from the "all" sheet): Count of cn, Row Labels =
    * Column BB main station, Column Labels = Column AI l.a rang (4+ days
-   * buckets + #N/A). Closed shipments (status CL) and 0-3 day buckets are
+   * buckets + No Activity). Closed shipments (status CL) and 0-3 day buckets are
    * excluded, matching the workbook "last activity" pivot filters. */
   const LAST_ACTIVITY_BUCKETS = [
     "4 Days", "5 Days", "6  Days", "7 Days", "8 Days", "9- 10 Days",
-    "11- 13 Days", "14- 15 Days", "15 Days Plus", "#N/A",
+    "11- 13 Days", "14- 15 Days", "15 Days Plus", "No Activity",
   ];
   const LAST_ACTIVITY_BUCKET_IDX = new Map(LAST_ACTIVITY_BUCKETS.map((s, i) => [s, i]));
   const LAST_ACTIVITY_CLOSED_STATUS = "CL";
@@ -187,7 +187,7 @@
       const bi = LAST_ACTIVITY_BUCKET_IDX.get(pivotRowValue(engine, ref, cAi));
       if (bi === undefined) return;
       const hub = pivotRowValue(engine, ref, cHub).trim();
-      if (hub === "" || hub.toUpperCase() === "#N/A") return;
+      if (hub === "" || hub === "-" || hub.toUpperCase() === "#N/A") return;
       let h = hubMap.get(hub);
       if (!h) {
         h = { label: hub, cells: new Array(nB).fill(0), total: 0 };
@@ -643,13 +643,13 @@
       if (month !== "") bump(monthMap, month, amt);
 
       /* INPROCESS COD DATA pivot row: Count of cn for in-process statuses in
-       * the pivot year, grouped by main station. Blank / #N/A stations are
+       * the pivot year, grouped by main station. Blank / "-" stations are
        * hidden like the workbook pivot. */
       if (cn.trim() !== "" && PIVOT_STATUS_SET.has(status)) {
         const yRaw = rv(D.year);
         if (String(yRaw == null ? "" : yRaw).trim() === pYear) {
           const hub = rv(D.hub).trim();
-          if (hub !== "" && hub.toUpperCase() !== "#N/A") {
+          if (hub !== "" && hub !== "-" && hub.toUpperCase() !== "#N/A") {
             let hp = pivotHubMap.get(hub);
             if (!hp) {
               hp = {
@@ -1615,8 +1615,8 @@
   }
 
   /* Refs behind one pivot cell using the same rules as computeData's pivot:
-   * Count of cn, in-process status, pivot Year, non-blank/non-#N/A main
-   * station, plus the optional hub / Pick Month / status for the clicked cell. */
+   * Count of cn, in-process status, pivot Year, valid main station,
+   * plus the optional hub / Pick Month / status for the clicked cell. */
   function pivotCellRefs(engine, opts) {
     const map = colMap(engine);
     const cCn = map.B, cStatus = map.P, cHub = map.BB, cYear = map.S, cMonth = map.R;
@@ -1632,7 +1632,7 @@
       if (pivotRowValue(engine, ref, cYear).trim() !== year) return false;
       if (monthWanted && pivotRowValue(engine, ref, cMonth).trim() !== monthWanted) return false;
       const hub = pivotRowValue(engine, ref, cHub).trim();
-      if (hub === "" || hub.toUpperCase() === "#N/A") return false;
+      if (hub === "" || hub === "-" || hub.toUpperCase() === "#N/A") return false;
       if (hubWanted && hub !== hubWanted) return false;
       return true;
     };
@@ -1681,7 +1681,7 @@
         return false;
       }
       const hub = pivotRowValue(engine, ref, cHub).trim();
-      if (hub === "" || hub.toUpperCase() === "#N/A") return false;
+      if (hub === "" || hub === "-" || hub.toUpperCase() === "#N/A") return false;
       if (hubWanted) {
         if (hub !== hubWanted) return false;
       } else if (allowedHubs && !allowedHubs.has(hub)) {

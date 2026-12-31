@@ -220,8 +220,7 @@
     return Number(t) > 5;
   }
   function afCmp(afDays, op, n) {
-    if (isErr(afDays)) return afDays;
-    if (typeof afDays !== "number") return afDays;
+    if (typeof afDays !== "number" || !Number.isFinite(afDays)) return false;
     if (op === "<") return afDays < n;
     if (op === "=") return afDays === n;
     return afDays <= n;
@@ -238,6 +237,12 @@
     if (typeof c === "string") return c;
     if (typeof d === "string") return d;
     return !!(a && b && c && d);
+  }
+  function cleanFormulaValue(v, slot) {
+    if (v === undefined || v === null || v === "" || isErr(v)) {
+      return slot === S_AI ? "No Activity" : "-";
+    }
+    return v;
   }
   function numLike(v) {
     if (v == null || v === "") return 0;
@@ -277,21 +282,17 @@
     S_BQ = 25, S_AT = 26, S_BH = 27, S_D = 28, S_E = 29, NSLOTS = 30;
   const EMPTY_SET = new Set();
 
-  /* Full-row auto formulas: all base rows + all local rows (BP/BQ/AT/BH are masked on base, auto on local). */
+  /* All 30 formula columns are calculated on every base row and every local row. */
   const FULL_BASE_DEFS = [
     ["C", S_C], ["D", S_D], ["E", S_E], ["R", S_R], ["S", S_S], ["T", S_T], ["U", S_U],
     ["AB", S_AB], ["AC", S_AC], ["AD", S_AD], ["AE", S_AE], ["AF", S_AF], ["AG", S_AG],
     ["AH", S_AH], ["AI", S_AI], ["AJ", S_AJ], ["AK", S_AK], ["AL", S_AL], ["AN", S_AN],
-    ["AO", S_AO], ["AP", S_AP], ["BB", S_BB], ["BC", S_BC], ["BD", S_BD], ["BE", S_BE],
-    ["BF", S_BF],
+    ["AO", S_AO], ["AP", S_AP], ["AT", S_AT], ["BB", S_BB], ["BC", S_BC], ["BD", S_BD],
+    ["BE", S_BE], ["BF", S_BF], ["BH", S_BH], ["BP", S_BP], ["BQ", S_BQ],
   ];
-  /* New / imported local rows auto-calculate every formula column, including the sparse base ones. */
-  const AUTO_LOCAL_DEFS = FULL_BASE_DEFS.concat([
-    ["AT", S_AT], ["BH", S_BH], ["BP", S_BP], ["BQ", S_BQ],
-  ]);
-  const SPARSE_BASE_DEFS = [
-    ["AT", S_AT, "at"], ["BH", S_BH, "bh"], ["BP", S_BP, "bp"], ["BQ", S_BQ, "bq"],
-  ];
+  /* New / imported local rows use the same complete formula set. */
+  const AUTO_LOCAL_DEFS = FULL_BASE_DEFS.slice();
+  const SPARSE_BASE_DEFS = [];
   const LOOKUP_DEFS = [["BC", S_BC], ["BD", S_BD], ["BE", S_BE], ["BF", S_BF]];
 
   /* ---------------- row evaluator ---------------- */
@@ -347,12 +348,15 @@
       }
     }
 
-    /* AD = IFERROR(VLOOKUP(M, Sheet3!AH:AH, 1, 0), "") */
-    res[S_AD] = ifErr(lkMemo(L.sheet3AH, M), "");
+    /* AD = IFERROR(VLOOKUP(M, Sheet3!AH:AH, 1, 0), "-") */
+    res[S_AD] = ifErr(lkMemo(L.sheet3AH, M), "-");
 
-    /* AF = IFERROR(IF(P="ro","-",...IF(P="Dv","-",VLOOKUP(CONCAT(W,D),'arival '!A:C,3,0)))), VLOOKUP(D,'arival '!B:C,2,0)) */
+    /* AF = IFERROR(IF(P="ro","-",...IF(P="Dv","-",VLOOKUP(CONCAT(W,D),'arival '!A:C,3,0)))), VLOOKUP(D,'arival '!B:C,2,0))
+     * Lookup sheets store the full CN, so try full CN (B) first and fall back to short CN (D). */
     let AF;
     {
+      const bTxt = isErr(B) ? "" : (B == null ? "" : String(B));
+      const dTxt = isErr(D) ? "" : (D == null ? "" : String(D));
       let inner;
       if (isErr(P)) {
         inner = P;
@@ -365,10 +369,17 @@
         } else if (isErr(D)) {
           inner = D;
         } else {
-          inner = lk(L.arivalAC, (W || "") + (D || ""));
+          inner = lk(L.arivalAC, (W || "") + bTxt);
+          if (isErr(inner) && dTxt && dTxt !== bTxt) inner = lk(L.arivalAC, (W || "") + dTxt);
         }
       }
-      AF = isErr(inner) ? lk(L.arivalBC, D) : inner;
+      if (isErr(inner) && !isErr(P)) {
+        AF = lk(L.arivalBC, bTxt);
+        if (isErr(AF) && dTxt && dTxt !== bTxt) AF = lk(L.arivalBC, dTxt);
+      } else {
+        AF = inner;
+      }
+      if (isErr(AF)) AF = "-";
     }
     res[S_AF] = AF;
 
@@ -426,21 +437,37 @@
           }
         }
       }
+      if (isErr(r)) r = "QUALIFIED FOR JC";
       res[S_AH] = r;
     }
 
     /* AJ = DAYS(NOW(), V), AI = VLOOKUP(AJ, Sheet3!M:N, 2, 0) */
-    const vs = parseSerial(V);
-    const AJ = typeof vs === "number" ? String(now - Math.floor(vs)) : vs;
+    const vTxt = V == null ? "" : String(V).trim();
+    let AJ = "-";
+    if (vTxt !== "" && !isErr(V)) {
+      const vs = parseSerial(V);
+      if (typeof vs === "number") AJ = String(now - Math.floor(vs));
+    }
     res[S_AJ] = AJ;
-    res[S_AI] = lkMemo(L.sheet3MN, AJ);
+    let ai = AJ === "-" ? "No Activity" : lkMemo(L.sheet3MN, AJ);
+    if (isErr(ai)) {
+      const ajNum = Number(AJ);
+      if (AJ !== "-" && Number.isFinite(ajNum)) {
+        if (ajNum >= 16) ai = "15 Days Plus";
+        else if (ajNum < 0) ai = "0 Days";
+        else ai = "No Activity";
+      } else {
+        ai = "No Activity";
+      }
+    }
+    res[S_AI] = ai;
 
     /* AK: VLOOKUP(X="forward Leg" ? D : 11, [2]Data!B:J, 9, 0) never matches; IFERROR -> 7; minus 1.
      * An error in X also makes the IF error, which IFERROR catches -> 7 - 1 = 6. */
     res[S_AK] = (isErr(X) || low(X) === "forward leg") ? "6" : "10";
 
-    /* AL = IFERROR(VLOOKUP(M, [3]Sheet3!AE:AF, 2, 0), "") */
-    res[S_AL] = ifErr(lkMemo(L.ext3AEAF, M), "");
+    /* AL = IFERROR(VLOOKUP(M, [3]Sheet3!AE:AF, 2, 0), "-") */
+    res[S_AL] = ifErr(lkMemo(L.ext3AEAF, M), "-");
 
     /* AN = IFERROR(VLOOKUP(M, Sheet3!AA:AC, 3, 0), "New") */
     res[S_AN] = ifErr(lkMemo(L.sheet3AAAC, M), "New");
@@ -454,10 +481,16 @@
     }
 
     /* AP = IFERROR(VLOOKUP(D, ATEMPT!A:F, 6, 0), "-") */
-    res[S_AP] = ifErr(lk(L.atemptAF, D), "-");
+    {
+      const bTxt = isErr(B) ? "" : (B == null ? "" : String(B));
+      const dTxt = isErr(D) ? "" : (D == null ? "" : String(D));
+      let ap = bTxt ? lk(L.atemptAF, bTxt) : NA;
+      if (isErr(ap) && dTxt && dTxt !== bTxt) ap = lk(L.atemptAF, dTxt);
+      res[S_AP] = ifErr(ap, "-");
+    }
 
     /* BB = VLOOKUP(W, Sheet3!E:F, 2, 0) */
-    res[S_BB] = lkMemo(L.sheet3EF, W);
+    res[S_BB] = ifErr(lkMemo(L.sheet3EF, W), "-");
 
     /* BP = RIGHT(BO,10), BQ = TEXT(BS,"HH:MM") */
     const BP = isErr(BO) ? BO : (BO || "").slice(-10);
@@ -471,13 +504,16 @@
     res[S_BE] = typeof beEq === "string" ? beEq : (beEq ? "TRUE" : "FALSE");
     res[S_BF] = isErr(D) ? D : (D || "").slice(-10);
 
-    /* AT (sparse base formula) = IF(AA="",CONCAT(url,D),CONCAT(url,AA)) */
+    /* AT = IF(AA="",CONCAT(url,D),CONCAT(url,AA)) */
     if (isErr(AA)) res[S_AT] = AA;
     else if (AA === "") res[S_AT] = isErr(D) ? D : URL_PREFIX + (D || "");
     else res[S_AT] = URL_PREFIX + AA;
 
-    /* BH (sparse base formula) = VLOOKUP(G, [3]Sheet3!E:F, 2, 0) */
-    res[S_BH] = lkMemo(L.ext3EF, G);
+    /* BH = VLOOKUP(G, [3]Sheet3!E:F, 2, 0) */
+    res[S_BH] = ifErr(lkMemo(L.ext3EF, G), "-");
+
+    /* Every formula column always shows a clean result: never blank and never an error. */
+    for (let s = 0; s < NSLOTS; s++) res[s] = cleanFormulaValue(res[s], s);
   }
 
   /* ---------------- interning helpers ---------------- */
@@ -667,29 +703,28 @@
     /* ---------- cross-row lookup maps (D:D and BP:BP) ---------- */
 
     buildDataMaps(engine, info) {
-      const cB = info.c.sB, cD = info.c.sD, cBO = info.c.sBO, cBP = info.c.sBP;
-      const colD = engine.cols[cD], colBO = engine.cols[cBO], colBP = engine.cols[cBP];
+      const cB = info.c.sB, cD = info.c.sD, cBO = info.c.sBO;
+      const colB = engine.cols[cB], colD = engine.cols[cD], colBO = engine.cols[cBO];
       const n = engine.nBase;
       const edits = engine.edits, deleted = engine.deleted;
       const pubDeleted = engine.pubDeleted || EMPTY_SET;
-      const masks = info.masks;
       const Dmap = new Map();
       const BPmap = new Map();
       for (let i = 0; i < n; i++) {
         if (deleted.has(i) || pubDeleted.has(i)) continue;
         const ed = edits.size ? edits.get(i) : undefined;
-        const d = readVal(ed, cD, colD, i);
+        const b = readVal(ed, cB, colB, i);
+        let d;
+        if (isErr(b)) d = b;
+        else if (b !== "") d = String(b).slice(-10);
+        else d = readVal(ed, cD, colD, i);
         if (d !== "") {
           const k = typedKey(d);
           if (k !== null && !Dmap.has(k)) Dmap.set(k, d);
         }
-        let bp;
-        if (masks.bp[i]) {
-          const bo = readVal(ed, cBO, colBO, i);
-          bp = isErr(bo) ? bo : (bo || "").slice(-10);
-        } else {
-          bp = readVal(ed, cBP, colBP, i);
-        }
+        let bo = readVal(ed, cBO, colBO, i);
+        if (bo === "") bo = b;
+        const bp = isErr(bo) ? bo : (bo || "").slice(-10);
         if (bp !== "") {
           const k = typedKey(bp);
           if (k !== null && !BPmap.has(k)) BPmap.set(k, bp);
@@ -723,9 +758,15 @@
     _readBaseInputs(engine, info, i, ed) {
       const cols = engine.cols;
       const c = info.c;
+      const B = readVal(ed, c.sB, cols[c.sB], i);
+      const dRaw = readVal(ed, c.sD, cols[c.sD], i);
+      // D is the "new cn" helper formula derived from CN (B), same as local rows.
+      const D = isErr(B) ? B : (B !== "" ? String(B).slice(-10) : dRaw);
+      // BO (tracking CN) falls back to CN (B) when blank.
+      const boRaw = readVal(ed, c.sBO, cols[c.sBO], i);
+      const BO = boRaw === "" ? B : boRaw;
       return [
-        readVal(ed, c.sB, cols[c.sB], i),
-        readVal(ed, c.sD, cols[c.sD], i),
+        B, D,
         readVal(ed, c.sF, cols[c.sF], i),
         readVal(ed, c.sG, cols[c.sG], i),
         readVal(ed, c.sK, cols[c.sK], i),
@@ -736,7 +777,7 @@
         readVal(ed, c.sW, cols[c.sW], i),
         readVal(ed, c.sX, cols[c.sX], i),
         readVal(ed, c.sAA, cols[c.sAA], i),
-        readVal(ed, c.sBO, cols[c.sBO], i),
+        BO,
         readVal(ed, c.sBS, cols[c.sBS], i),
       ];
     },
@@ -931,8 +972,8 @@
       const edits = engine.edits, deleted = engine.deleted, local = engine.local;
       const pubDeleted = engine.pubDeleted || EMPTY_SET;
       const masks = info.masks;
-      const cD = info.c.sD, cBO = info.c.sBO, cBP = info.c.sBP;
-      const colD = cols[cD], colBO = cols[cBO], colBP = cols[cBP];
+      const cB = info.c.sB, cD = info.c.sD, cBO = info.c.sBO;
+      const colB = cols[cB], colD = cols[cD], colBO = cols[cBO];
 
       // target columns + indexes (in-place append; ids become Uint32Array)
       const targets = info.lookupDefs.map((d) => {
@@ -951,43 +992,43 @@
       for (let i = 0; i < n; i++) {
         if (deleted.has(i) || pubDeleted.has(i)) continue;
         const ed = edits.size ? edits.get(i) : undefined;
-        const d = readVal(ed, cD, colD, i);
-        let bp;
-        if (masks.bp[i]) {
-          const bo = readVal(ed, cBO, colBO, i);
-          bp = isErr(bo) ? bo : (bo || "").slice(-10);
-        } else {
-          bp = readVal(ed, cBP, colBP, i);
-        }
-        const bc = lk(maps.d, bp);
-        const bd = lk(maps.bp, d);
+        const b = readVal(ed, cB, colB, i);
+        let d;
+        if (isErr(b)) d = b;
+        else if (b !== "") d = String(b).slice(-10);
+        else d = readVal(ed, cD, colD, i);
+        let bo = readVal(ed, cBO, colBO, i);
+        if (bo === "") bo = b;
+        const bp = isErr(bo) ? bo : (bo || "").slice(-10);
+        const bc = cleanFormulaValue(lk(maps.d, bp), S_BC);
+        const bd = cleanFormulaValue(lk(maps.bp, d), S_BD);
         const beEq = excelEq(d, bp);
         const be = typeof beEq === "string" ? beEq : (beEq ? "TRUE" : "FALSE");
         const bf = isErr(d) ? d : (d || "").slice(-10);
         tBC.col.ids[i] = internInPlace(tBC.col, tBC.map, bc);
         tBD.col.ids[i] = internInPlace(tBD.col, tBD.map, bd);
-        tBE.col.ids[i] = internInPlace(tBE.col, tBE.map, be);
-        tBF.col.ids[i] = internInPlace(tBF.col, tBF.map, bf);
+        tBE.col.ids[i] = internInPlace(tBE.col, tBE.map, cleanFormulaValue(be, S_BE));
+        tBF.col.ids[i] = internInPlace(tBF.col, tBF.map, cleanFormulaValue(bf, S_BF));
       }
 
-      const cB = info.c.sB;
       for (let li = 0; li < local.length; li++) {
         const vals = local[li].values;
         const b = vals[cB] == null ? "" : String(vals[cB]);
         let d = vals[cD] == null ? "" : String(vals[cD]);
-        if (!d) d = isErr(b) ? b : b.slice(-10);
+        if (isErr(b)) d = b;
+        else if (b !== "") d = b.slice(-10);
         let bo = vals[cBO] == null ? "" : String(vals[cBO]);
         if (bo === "") bo = b;
         const bp = isErr(bo) ? bo : bo.slice(-10);
-        const bc = lk(maps.d, bp);
-        const bd = lk(maps.bp, d);
+        const bc = cleanFormulaValue(lk(maps.d, bp), S_BC);
+        const bd = cleanFormulaValue(lk(maps.bp, d), S_BD);
         const beEq = excelEq(d, bp);
         const be = typeof beEq === "string" ? beEq : (beEq ? "TRUE" : "FALSE");
         const bf = isErr(d) ? d : d.slice(-10);
         vals[tBC.c] = bc;
         vals[tBD.c] = bd;
-        vals[tBE.c] = be;
-        vals[tBF.c] = bf;
+        vals[tBE.c] = cleanFormulaValue(be, S_BE);
+        vals[tBF.c] = cleanFormulaValue(bf, S_BF);
       }
 
       for (const t of targets) {
