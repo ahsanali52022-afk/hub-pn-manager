@@ -1083,6 +1083,472 @@ function Get-Ext([string]$ct) {
   return 'bin'
 }
 
+function Merge-XlsxFiles([string[]]$files, [string]$outPath) {
+  Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
+  if (-not ('LeopardsXlsxMerger' -as [type])) {
+    $cs = @'
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using System.Xml;
+
+public static class LeopardsXlsxMerger
+{
+    private const string MainNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    private const string RelNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+    private sealed class Cell
+    {
+        public string Col;
+        public string Style;
+        public string Kind;
+        public string Value;
+    }
+
+    public static string Merge(string[] files, string outPath)
+    {
+        if (files == null || files.Length == 0) return "0 rows from 0 files";
+        string tempPath = outPath + ".tmp";
+        try
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            int outRow = 0;
+            int dataRows = 0;
+            int skippedHeaders = 0;
+            int mergedFiles = 0;
+            string headerKey = null;
+            bool headerSet = false;
+
+            byte[] stylesBytes = null;
+            try
+            {
+                using (FileStream f0 = new FileStream(files[0], FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (ZipArchive z0 = new ZipArchive(f0, ZipArchiveMode.Read))
+                {
+                    ZipArchiveEntry se = z0.GetEntry("xl/styles.xml");
+                    if (se != null)
+                    {
+                        using (Stream ss = se.Open())
+                        using (MemoryStream ms = new MemoryStream())
+                        {
+                            ss.CopyTo(ms);
+                            stylesBytes = ms.ToArray();
+                        }
+                    }
+                }
+            }
+            catch { stylesBytes = null; }
+
+            using (FileStream fsOut = new FileStream(tempPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            using (ZipArchive outZip = new ZipArchive(fsOut, ZipArchiveMode.Create, false, Encoding.UTF8))
+            {
+                WriteEntryText(outZip, "[Content_Types].xml",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                    "<Default ContentType=\"application/xml\" Extension=\"xml\"/>" +
+                    "<Default ContentType=\"application/vnd.openxmlformats-package.relationships+xml\" Extension=\"rels\"/>" +
+                    "<Override ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\" PartName=\"/xl/workbook.xml\"/>" +
+                    "<Override ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\" PartName=\"/xl/worksheets/sheet1.xml\"/>" +
+                    "<Override ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\" PartName=\"/xl/styles.xml\"/>" +
+                    "</Types>");
+                WriteEntryText(outZip, "_rels/.rels",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>" +
+                    "</Relationships>");
+                WriteEntryText(outZip, "xl/workbook.xml",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<workbook xmlns=\"" + MainNs + "\" xmlns:r=\"" + RelNs + "\">" +
+                    "<bookViews><workbookView/></bookViews>" +
+                    "<sheets><sheet name=\"Combined\" sheetId=\"1\" r:id=\"rId1\"/></sheets>" +
+                    "<calcPr fullCalcOnLoad=\"1\"/>" +
+                    "</workbook>");
+                WriteEntryText(outZip, "xl/_rels/workbook.xml.rels",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>" +
+                    "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" +
+                    "</Relationships>");
+                if (stylesBytes == null) stylesBytes = Encoding.UTF8.GetBytes(DefaultStylesXml());
+                ZipArchiveEntry styleEntry = outZip.CreateEntry("xl/styles.xml", CompressionLevel.Optimal);
+                using (Stream st = styleEntry.Open()) { st.Write(stylesBytes, 0, stylesBytes.Length); }
+
+                ZipArchiveEntry sheetEntry = outZip.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Optimal);
+                using (Stream sheetStream = sheetEntry.Open())
+                using (XmlWriter w = XmlWriter.Create(sheetStream, WriterSettings()))
+                {
+                    w.WriteStartDocument();
+                    w.WriteStartElement("worksheet", MainNs);
+                    w.WriteStartElement("sheetData", MainNs);
+                    for (int fi = 0; fi < files.Length; fi++)
+                    {
+                        if (!File.Exists(files[fi])) continue;
+                        bool fileMerged = false;
+                        try
+                        {
+                            using (FileStream fin = new FileStream(files[fi], FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                            using (ZipArchive zip = new ZipArchive(fin, ZipArchiveMode.Read))
+                            {
+                                string sheetPath = FindSheetPath(zip);
+                                ZipArchiveEntry shEntry = zip.GetEntry(sheetPath);
+                                if (shEntry == null) continue;
+                                List<string> shared = ReadSharedStrings(zip);
+                                bool isFirstRow = true;
+                                using (XmlReader r = XmlReader.Create(shEntry.Open(), ReaderSettings()))
+                                {
+                                    while (r.Read())
+                                    {
+                                        if (r.NodeType != XmlNodeType.Element || r.LocalName != "row") continue;
+                                        List<Cell> cells = new List<Cell>();
+                                        if (!r.IsEmptyElement) ReadRow(r, shared, cells);
+                                        if (cells.Count == 0) continue;
+                                        string key = RowKey(cells);
+                                        if (isFirstRow)
+                                        {
+                                            isFirstRow = false;
+                                            if (!headerSet)
+                                            {
+                                                headerKey = key;
+                                                headerSet = true;
+                                            }
+                                            else if (headerKey != null && key == headerKey)
+                                            {
+                                                skippedHeaders++;
+                                                continue;
+                                            }
+                                        }
+                                        outRow++;
+                                        if (outRow > 1048576)
+                                        {
+                                            throw new InvalidOperationException("Excel ki limit 1,048,576 rows se zyada ho gayi - files alag alag rakhi gayi hain.");
+                                        }
+                                        WriteRow(w, outRow, cells);
+                                        if (outRow > 1) dataRows++;
+                                        fileMerged = true;
+                                    }
+                                }
+                            }
+                        }
+                        catch (InvalidOperationException) { throw; }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine("  merge skip: " + Path.GetFileName(files[fi]) + " (" + ex.Message + ")");
+                            continue;
+                        }
+                        if (fileMerged) mergedFiles++;
+                    }
+                    w.WriteEndElement();
+                    w.WriteEndElement();
+                    w.WriteEndDocument();
+                }
+            }
+            if (File.Exists(outPath)) File.Delete(outPath);
+            File.Move(tempPath, outPath);
+            int data = outRow > 0 ? outRow - 1 : 0;
+            return data.ToString("N0", CultureInfo.InvariantCulture) + " data rows + 1 header from " + mergedFiles + " file(s), " + skippedHeaders + " duplicate header(s) skipped";
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            throw;
+        }
+    }
+
+    private static XmlReaderSettings ReaderSettings()
+    {
+        XmlReaderSettings s = new XmlReaderSettings();
+        s.DtdProcessing = DtdProcessing.Prohibit;
+        s.IgnoreComments = true;
+        s.IgnoreWhitespace = false;
+        s.IgnoreProcessingInstructions = true;
+        return s;
+    }
+
+    private static XmlWriterSettings WriterSettings()
+    {
+        XmlWriterSettings s = new XmlWriterSettings();
+        s.Encoding = new UTF8Encoding(false);
+        s.Indent = false;
+        s.CheckCharacters = true;
+        s.CloseOutput = false;
+        return s;
+    }
+
+    private static string DefaultStylesXml()
+    {
+        return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<styleSheet xmlns=\"" + MainNs + "\">" +
+            "<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>" +
+            "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>" +
+            "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>" +
+            "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\"/></cellStyleXfs>" +
+            "<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" xfId=\"0\"/></cellXfs>" +
+            "</styleSheet>";
+    }
+
+    private static void WriteEntryText(ZipArchive zip, string name, string text)
+    {
+        ZipArchiveEntry e = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using (Stream s = e.Open())
+        using (StreamWriter sw = new StreamWriter(s, new UTF8Encoding(false)))
+        {
+            sw.Write(text);
+        }
+    }
+
+    private static string FindSheetPath(ZipArchive zip)
+    {
+        string p = "xl/worksheets/sheet1.xml";
+        if (zip.GetEntry(p) != null) return p;
+        foreach (ZipArchiveEntry e in zip.Entries)
+        {
+            string n = e.FullName.Replace('\\', '/');
+            if (n.StartsWith("xl/worksheets/", StringComparison.OrdinalIgnoreCase) && n.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                return e.FullName;
+        }
+        return p;
+    }
+
+    private static List<string> ReadSharedStrings(ZipArchive zip)
+    {
+        List<string> list = new List<string>();
+        ZipArchiveEntry e = zip.GetEntry("xl/sharedStrings.xml");
+        if (e == null) return list;
+        using (XmlReader r = XmlReader.Create(e.Open(), ReaderSettings()))
+        {
+            StringBuilder sb = null;
+            while (r.Read())
+            {
+                if (r.NodeType == XmlNodeType.Element)
+                {
+                    if (r.LocalName == "si")
+                    {
+                        if (r.IsEmptyElement) list.Add("");
+                        else sb = new StringBuilder();
+                    }
+                    else if (sb != null && r.LocalName == "t")
+                    {
+                        if (!r.IsEmptyElement)
+                        {
+                            int depth = r.Depth;
+                            while (r.Read())
+                            {
+                                XmlNodeType nt = r.NodeType;
+                                if (nt == XmlNodeType.Text || nt == XmlNodeType.Whitespace || nt == XmlNodeType.SignificantWhitespace || nt == XmlNodeType.CDATA)
+                                    sb.Append(r.Value);
+                                else if (nt == XmlNodeType.EndElement && r.Depth == depth)
+                                    break;
+                            }
+                        }
+                    }
+                }
+                else if (r.NodeType == XmlNodeType.EndElement && r.LocalName == "si")
+                {
+                    if (sb != null) { list.Add(sb.ToString()); sb = null; }
+                }
+            }
+        }
+        return list;
+    }
+
+    private static string ReadSimpleText(XmlReader r)
+    {
+        if (r.IsEmptyElement) return "";
+        int depth = r.Depth;
+        StringBuilder sb = new StringBuilder();
+        while (r.Read())
+        {
+            XmlNodeType nt = r.NodeType;
+            if (nt == XmlNodeType.Text || nt == XmlNodeType.Whitespace || nt == XmlNodeType.SignificantWhitespace || nt == XmlNodeType.CDATA)
+                sb.Append(r.Value);
+            else if (nt == XmlNodeType.EndElement && r.Depth == depth)
+                break;
+        }
+        return sb.ToString();
+    }
+
+    private static void ReadRow(XmlReader r, List<string> shared, List<Cell> cells)
+    {
+        int rowDepth = r.Depth;
+        int nextCol = 0;
+        while (r.Read())
+        {
+            if (r.NodeType == XmlNodeType.EndElement && r.LocalName == "row" && r.Depth == rowDepth) break;
+            if (r.NodeType != XmlNodeType.Element || r.LocalName != "c") continue;
+            string cellRef = r.GetAttribute("r");
+            string t = r.GetAttribute("t");
+            string style = r.GetAttribute("s");
+            string col = null;
+            int colIdx = nextCol;
+            if (!string.IsNullOrEmpty(cellRef))
+            {
+                int i = 0;
+                while (i < cellRef.Length && char.IsLetter(cellRef[i])) i++;
+                if (i > 0)
+                {
+                    col = cellRef.Substring(0, i).ToUpperInvariant();
+                    colIdx = ColumnIndex(col);
+                }
+            }
+            else
+            {
+                col = ColumnLetters(colIdx);
+            }
+            nextCol = colIdx + 1;
+            if (r.IsEmptyElement) continue;
+            string val = null;
+            bool hasVal = false;
+            int cDepth = r.Depth;
+            while (r.Read())
+            {
+                if (r.NodeType == XmlNodeType.EndElement && r.LocalName == "c" && r.Depth == cDepth) break;
+                if (r.NodeType == XmlNodeType.Element)
+                {
+                    if (r.LocalName == "v")
+                    {
+                        hasVal = true;
+                        val = ReadSimpleText(r);
+                    }
+                    else if (r.LocalName == "is")
+                    {
+                        hasVal = true;
+                        val = ReadSimpleText(r);
+                    }
+                }
+            }
+            if (!hasVal) continue;
+            if (val == null) val = "";
+            Cell cell = new Cell();
+            cell.Col = col;
+            cell.Style = style;
+            if (t == "s")
+            {
+                int idx;
+                if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out idx) && idx >= 0 && idx < shared.Count)
+                    val = shared[idx];
+                cell.Kind = "s";
+                cell.Value = val;
+                if (val.Length == 0) continue;
+            }
+            else if (t == "inlineStr" || t == "str")
+            {
+                cell.Kind = "s";
+                cell.Value = val;
+                if (val.Length == 0) continue;
+            }
+            else if (t == "b")
+            {
+                cell.Kind = "b";
+                cell.Value = val;
+            }
+            else if (t == "e")
+            {
+                cell.Kind = "e";
+                cell.Value = val;
+            }
+            else
+            {
+                cell.Kind = "n";
+                cell.Value = val;
+            }
+            cells.Add(cell);
+        }
+    }
+
+    private static string RowKey(List<Cell> cells)
+    {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cells.Count; i++)
+        {
+            sb.Append(cells[i].Col).Append('=').Append(cells[i].Value).Append('\u0001');
+        }
+        return sb.ToString();
+    }
+
+    private static void WriteRow(XmlWriter w, int rowNo, List<Cell> cells)
+    {
+        w.WriteStartElement("row", MainNs);
+        w.WriteAttributeString("r", rowNo.ToString(CultureInfo.InvariantCulture));
+        for (int i = 0; i < cells.Count; i++)
+        {
+            Cell c = cells[i];
+            w.WriteStartElement("c", MainNs);
+            w.WriteAttributeString("r", c.Col + rowNo.ToString(CultureInfo.InvariantCulture));
+            if (!string.IsNullOrEmpty(c.Style)) w.WriteAttributeString("s", c.Style);
+            if (c.Kind == "s")
+            {
+                w.WriteAttributeString("t", "inlineStr");
+                w.WriteStartElement("is", MainNs);
+                w.WriteStartElement("t", MainNs);
+                w.WriteAttributeString("xml", "space", null, "preserve");
+                w.WriteString(CleanXml(c.Value));
+                w.WriteEndElement();
+                w.WriteEndElement();
+            }
+            else
+            {
+                if (c.Kind == "b") w.WriteAttributeString("t", "b");
+                else if (c.Kind == "e") w.WriteAttributeString("t", "e");
+                w.WriteElementString("v", MainNs, CleanXml(c.Value));
+            }
+            w.WriteEndElement();
+        }
+        w.WriteEndElement();
+    }
+
+    private static string CleanXml(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        StringBuilder sb = null;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char ch = s[i];
+            bool ok = ch == '\t' || ch == '\n' || ch == '\r' || (ch >= 0x20 && ch != 0xFFFE && ch != 0xFFFF);
+            if (!ok && sb == null)
+            {
+                sb = new StringBuilder(s.Length);
+                sb.Append(s, 0, i);
+            }
+            else if (ok && sb != null) sb.Append(ch);
+        }
+        return sb == null ? s : sb.ToString();
+    }
+
+    private static int ColumnIndex(string col)
+    {
+        int n = 0;
+        for (int i = 0; i < col.Length; i++)
+        {
+            char ch = char.ToUpperInvariant(col[i]);
+            if (ch < 'A' || ch > 'Z') break;
+            n = n * 26 + (ch - 'A' + 1);
+        }
+        return Math.Max(0, n - 1);
+    }
+
+    private static string ColumnLetters(int idx)
+    {
+        if (idx < 0) idx = 0;
+        StringBuilder sb = new StringBuilder();
+        int n = idx + 1;
+        while (n > 0)
+        {
+            int rem = (n - 1) % 26;
+            sb.Insert(0, (char)('A' + rem));
+            n = (n - 1) / 26;
+        }
+        return sb.ToString();
+    }
+}
+'@
+    Add-Type -TypeDefinition $cs -ReferencedAssemblies @('System.IO.Compression', 'System.Xml')
+  }
+  return [LeopardsXlsxMerger]::Merge($files, $outPath)
+}
+
 function Show-LoginDialog([string]$errMsg, [string]$prefillEmail) {
   try {
     Add-Type -AssemblyName System.Windows.Forms
@@ -1331,6 +1797,7 @@ try {
   $blocked = $false
   $seq = 0
   $chunkFiles = @()
+  $downloadedXlsx = @()
   for ($ci = 0; $ci -lt $chunks.Count; $ci++) {
     $cf = Join-Path $script:workDir ('chunk_' + ($ci + 1) + '.txt')
     [System.IO.File]::WriteAllText($cf, [string]$chunks[$ci], (New-Object System.Text.UTF8Encoding($false)))
@@ -1416,6 +1883,7 @@ try {
       }
       $dest = Join-Path $outDir $fileName
       Copy-Item -LiteralPath $resp -Destination $dest -Force
+      if ($fileName.ToLowerInvariant().EndsWith('.xlsx')) { $downloadedXlsx += $dest }
       $ok++
       Write-Host (' OK -> ' + $fileName) -ForegroundColor Green
     }
@@ -1430,7 +1898,23 @@ try {
   if ($blocked) {
     Write-Host 'Leopards login page mila - email/password check karein aur nayi .cmd file banayein.' -ForegroundColor Red
   }
+  $combinedName = ''
+  if ($ok -gt 0 -and $downloadedXlsx.Count -gt 0) {
+    $combinedPath = Join-Path $outDir ('Leopards-Combined-' + $stamp + '.xlsx')
+    Write-Host ''
+    Write-Host ('Merging ' + $downloadedXlsx.Count + ' xlsx file(s) into one Excel sheet...') -NoNewline
+    try {
+      $mergeInfo = Merge-XlsxFiles $downloadedXlsx $combinedPath
+      $combinedName = Split-Path -Leaf $combinedPath
+      Write-Host (' OK -> ' + $combinedName) -ForegroundColor Green
+      Write-Host ('  ' + $mergeInfo + ' (header sirf ek dafa, baqi sab ek dusre ke neeche)') -ForegroundColor Cyan
+    } catch {
+      if (Test-Path -LiteralPath $combinedPath) { Remove-Item -LiteralPath $combinedPath -Force -ErrorAction SilentlyContinue }
+      Write-Host (' SKIP - ' + $_.Exception.Message) -ForegroundColor Yellow
+    }
+  }
   if ($ok -gt 0) {
+    if ($combinedName) { Write-Host ('Combined Excel: ' + $combinedName) -ForegroundColor Green }
     Write-Host ('Folder: ' + $outDir)
     Start-Process -FilePath explorer.exe -ArgumentList ('"' + $outDir + '"')
   } else {
