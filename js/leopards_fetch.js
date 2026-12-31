@@ -14,6 +14,8 @@
   "use strict";
 
   var API_URL = "https://leopardsweb.com/leop/CMS/CodReports";
+  var PORTAL_LOGIN_URL = "https://leopardsweb.com/leop/";
+  var LOGIN_STORAGE_KEY = "hubpn_leopards_login_v1";
   var MAX_CHUNK = 45000;
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -28,6 +30,7 @@
     aborted: false,
     abort: null,
     downloads: [],
+    tab: "fetch",
   };
 
   function $(id) { return document.getElementById(id); }
@@ -157,6 +160,17 @@
         '<span class="muted">Scope: ' + (opts.scope === "filtered" ? "current filtered table rows" : "all live rows") +
           ' · Endpoint: <code>POST ' + esc(API_URL) + '</code></span>';
     }
+    var loginSummary = $("leopardsLoginSummary");
+    if (loginSummary) {
+      loginSummary.innerHTML =
+        '<span class="pub-chip">Column C values: ' + esc(fmtInt(values.length)) + '</span>' +
+        '<span class="pub-chip">Chunk size: ' + esc(fmtInt(opts.chunkSize)) + '</span>' +
+        '<span class="pub-chip">Chunks: ' + esc(fmtInt(chunkCount)) + '</span>' +
+        '<span class="pub-chip">Requests: ' + esc(fmtInt(reqCount)) +
+          (typeParts.length ? ' (' + esc(typeParts.join(" + ")) + ')' : '') + '</span>' +
+        '<span class="pub-chip">Date: ' + esc(opts.from || "(blank)") + ' → ' + esc(opts.to || "(blank)") + '</span>' +
+        '<span class="muted">Auto-Login Runner inhi fetch options ko use karega · Portal: <code>POST ' + esc(PORTAL_LOGIN_URL) + '</code></span>';
+    }
     var foot = $("leopardsFootNote");
     if (foot) {
       foot.textContent = reqCount
@@ -169,15 +183,18 @@
   function refreshButtons(valueCount, typeCount) {
     var go = $("leopardsGoBtn");
     var runner = $("leopardsRunnerBtn");
+    var autoRunner = $("leopardsAutoRunnerBtn");
     var stop = $("leopardsStopBtn");
     if (state.running) {
       if (go) go.disabled = true;
       if (runner) runner.disabled = true;
+      if (autoRunner) autoRunner.disabled = true;
       if (stop) stop.hidden = false;
       return;
     }
     if (go) go.disabled = !(valueCount > 0 && typeCount > 0);
     if (runner) runner.disabled = !(valueCount > 0 && typeCount > 0);
+    if (autoRunner) autoRunner.disabled = !(valueCount > 0 && typeCount > 0);
     if (stop) stop.hidden = true;
   }
 
@@ -193,6 +210,62 @@
     if (!el) return;
     el.textContent = text || "";
     el.className = "msg" + (cls ? " " + cls : "");
+  }
+
+  function setLoginMsg(text, cls) {
+    var el = $("leopardsLoginMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+
+  function switchTab(tab) {
+    var login = tab === "login";
+    state.tab = login ? "login" : "fetch";
+    var tabs = document.querySelectorAll("[data-leopards-tab]");
+    for (var i = 0; i < tabs.length; i++) {
+      var active = tabs[i].getAttribute("data-leopards-tab") === state.tab;
+      tabs[i].classList.toggle("active", active);
+      tabs[i].setAttribute("aria-selected", active ? "true" : "false");
+    }
+    var fp = $("leopardsPanelFetch");
+    var lp = $("leopardsPanelLogin");
+    if (fp) fp.hidden = login;
+    if (lp) lp.hidden = !login;
+    if (login) updateSummary();
+  }
+
+  function loadStoredLogin() {
+    try {
+      var raw = localStorage.getItem(LOGIN_STORAGE_KEY);
+      if (!raw) return null;
+      var obj = JSON.parse(raw);
+      if (obj && typeof obj.email === "string") {
+        return { email: obj.email, password: typeof obj.password === "string" ? obj.password : "" };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function saveStoredLogin() {
+    var rem = $("leopardsLoginRemember");
+    try {
+      if (rem && rem.checked) {
+        localStorage.setItem(LOGIN_STORAGE_KEY, JSON.stringify({
+          email: $("leopardsLoginEmail") ? $("leopardsLoginEmail").value.trim() : "",
+          password: $("leopardsLoginPassword") ? $("leopardsLoginPassword").value : "",
+        }));
+      } else {
+        localStorage.removeItem(LOGIN_STORAGE_KEY);
+      }
+    } catch (e) {}
+  }
+
+  function readCredentials() {
+    return {
+      email: $("leopardsLoginEmail") ? $("leopardsLoginEmail").value.trim() : "",
+      password: $("leopardsLoginPassword") ? $("leopardsLoginPassword").value : "",
+    };
   }
 
   function updateProgress(done, total) {
@@ -562,7 +635,7 @@
     }
   }
 
-  function buildRunnerScript(payloadJson, compressedB64) {
+  function buildRunnerScript(payloadJson, compressedB64, creds) {
     var meta = JSON.parse(payloadJson);
     var metaNoChunks = {
       counts: meta.counts,
@@ -570,27 +643,41 @@
       to: meta.to,
       types: meta.types.map(function (t) { return { type: t.type, slidervalues: t.slidervalues, label: t.label }; }),
     };
-    var metaLiteral = JSON.stringify(metaNoChunks).replace(/</g, "\\u003c");
+    function jsLiteral(value) {
+      return JSON.stringify(value)
+        .replace(/</g, "\\u003c")
+        .replace(/\u2028/g, "\\u2028")
+        .replace(/\u2029/g, "\\u2029");
+    }
+    var metaLiteral = jsLiteral(metaNoChunks);
+    var hasCreds = !!(creds && creds.email && creds.password);
+    var credsLiteral = hasCreds ? jsLiteral({ email: creds.email, password: creds.password }) : "null";
     var dataDecl;
     if (compressedB64) {
       dataDecl = "  var COMPRESSED = " + JSON.stringify(compressedB64) + ";\n" +
         "  var PLAIN = null;\n" +
-        "  var META = " + metaLiteral + ";\n";
+        "  var META = " + metaLiteral + ";\n" +
+        "  var CREDS = " + credsLiteral + ";\n";
     } else {
       dataDecl = "  var COMPRESSED = \"\";\n" +
-        "  var PLAIN = " + JSON.stringify(meta.chunks).replace(/</g, "\\u003c") + ";\n" +
-        "  var META = " + metaLiteral + ";\n";
+        "  var PLAIN = " + jsLiteral(meta.chunks) + ";\n" +
+        "  var META = " + metaLiteral + ";\n" +
+        "  var CREDS = " + credsLiteral + ";\n";
     }
     return [
       "/* Leopards Bulk Runner — Hub PN Manager generated script.",
-      " * 1) https://leopardsweb.com/leop/CMS/CodReports/Index par login karein.",
-      " * 2) Usi tab me DevTools (F12) -> Console kholein.",
-      " * 3) Is file ka poora content paste karke Enter dabayein.",
+      " * 1) https://leopardsweb.com/leop/ par ye tab kholein (pehle se login hona zaroori nahi).",
+      " * 2) DevTools (F12) -> Console ya Sources -> Snippets me is file ka content paste karke run karein.",
+      hasCreds
+        ? " * 3) Script me Email/Password embedded hain — pehle auto-login karegi, phir requests bhejegi."
+        : " * 3) Agar login nahi hain to script apne panel me Email/Password poochhegi, phir requests bhejegi.",
       " * 4) Script same-origin session ke sath requests bhej kar responses download karegi.",
       " */",
       "(function () {",
       "  \"use strict\";",
       "  var API = \"https://leopardsweb.com/leop/CMS/CodReports\";",
+      "  var LOGIN_URL = \"https://leopardsweb.com/leop/\";",
+      "  var INDEX_URL = \"https://leopardsweb.com/leop/CMS/CodReports/Index\";",
       dataDecl,
       "  function pad2(n) { return String(n).padStart(2, \"0\"); }",
       "  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }",
@@ -634,6 +721,50 @@
       "    var data = JSON.parse(await new Response(stream).text());",
       "    return Array.isArray(data) ? data : data.chunks;",
       "  }",
+      "  function loginPageHtml(html) {",
+      "    var s = String(html || \"\");",
+      "    return /id=\"myForm\"/i.test(s) && /name=\"Password\"/i.test(s);",
+      "  }",
+      "  async function checkLoggedIn() {",
+      "    try {",
+      "      var res = await fetch(INDEX_URL, { credentials: \"include\" });",
+      "      if (!res.ok) return false;",
+      "      var html = await res.text();",
+      "      if (loginPageHtml(html)) return false;",
+      "      return true;",
+      "    } catch (e) { return false; }",
+      "  }",
+      "  function extractLoginError(html) {",
+      "    var s = String(html || \"\");",
+      "    var m = /class=\"error-box-msg\"[^>]*>([\\s\\S]*?)<\\//i.exec(s) || /id=\"message\"[^>]*>([\\s\\S]*?)<\\//i.exec(s);",
+      "    if (!m) return \"\";",
+      "    return m[1].replace(/<[^>]+>/g, \"\").replace(/&amp;/g, \"&\").replace(/\\s+/g, \" \").trim();",
+      "  }",
+      "  async function portalLogin(email, password) {",
+      "    var page = await fetch(LOGIN_URL, { credentials: \"include\" });",
+      "    var html = await page.text();",
+      "    var m = /name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"/i.exec(html) || /value=\"([^\"]+)\"[^>]*name=\"__RequestVerificationToken\"/i.exec(html);",
+      "    if (!m) throw new Error(\"Leopards login page se token nahi mila.\");",
+      "    var token = m[1].replace(/&amp;/g, \"&\");",
+      "    var body = new URLSearchParams();",
+      "    body.append(\"__RequestVerificationToken\", token);",
+      "    body.append(\"Userid_encrypted\", \"\");",
+      "    body.append(\"Email\", email);",
+      "    body.append(\"Password\", password);",
+      "    body.append(\"slidervalue\", \"false\");",
+      "    var res = await fetch(LOGIN_URL, {",
+      "      method: \"POST\",",
+      "      credentials: \"include\",",
+      "      headers: { \"Content-Type\": \"application/x-www-form-urlencoded;charset=UTF-8\" },",
+      "      body: body.toString()",
+      "    });",
+      "    var text = await res.text();",
+      "    if (!res.ok) throw new Error(\"Login HTTP \" + res.status);",
+      "    if (loginPageHtml(text)) {",
+      "      var errMsg = extractLoginError(text);",
+      "      throw new Error(errMsg || \"Login fail — email/password check karein.\");",
+      "    }",
+      "  }",
       "  (async function main() {",
       "    var old = document.getElementById(\"lf-runner-panel\");",
       "    if (old) old.remove();",
@@ -643,6 +774,12 @@
       "    box.innerHTML = '<div style=\"font-weight:800;font-size:14px;margin-bottom:6px;\">Leopards Bulk Fetch</div>' +",
       "      '<div id=\"lf-runner-status\" style=\"font-size:12.5px;margin-bottom:8px;\">Payload load ho raha hai…</div>' +",
       "      '<div style=\"height:6px;background:rgba(255,255,255,.16);border-radius:999px;overflow:hidden;margin-bottom:10px;\"><div id=\"lf-runner-bar\" style=\"height:100%;width:0%;background:#22c55e;transition:width .2s;\"></div></div>' +",
+      "      '<div id=\"lf-runner-login\" style=\"display:none;margin-bottom:10px;\">' +",
+      "        '<div id=\"lf-runner-login-err\" style=\"color:#fca5a5;font-size:12px;margin-bottom:6px;\"></div>' +",
+      "        '<input id=\"lf-runner-email\" type=\"email\" placeholder=\"Leopards Email\" autocomplete=\"username\" style=\"width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;margin-bottom:6px;font-size:12.5px;\" />' +",
+      "        '<input id=\"lf-runner-pass\" type=\"password\" placeholder=\"Password\" autocomplete=\"current-password\" style=\"width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;margin-bottom:6px;font-size:12.5px;\" />' +",
+      "        '<button id=\"lf-runner-loginbtn\" type=\"button\" style=\"width:100%;background:#e6a800;color:#111;border:0;border-radius:8px;padding:7px 10px;font-weight:800;cursor:pointer;margin-bottom:10px;\">Login &amp; Send</button>' +",
+      "      '</div>' +",
       "      '<div style=\"display:flex;gap:8px;justify-content:flex-end;\"><button id=\"lf-runner-stop\" type=\"button\" style=\"background:#ef4444;color:#fff;border:0;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer;\">Stop</button>' +",
       "      '<button id=\"lf-runner-close\" type=\"button\" style=\"background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer;\">Close</button></div>';",
       "    document.body.appendChild(box);",
@@ -650,12 +787,64 @@
       "    var barEl = box.querySelector(\"#lf-runner-bar\");",
       "    var stopEl = box.querySelector(\"#lf-runner-stop\");",
       "    var closeEl = box.querySelector(\"#lf-runner-close\");",
+      "    var loginBox = box.querySelector(\"#lf-runner-login\");",
+      "    var loginErr = box.querySelector(\"#lf-runner-login-err\");",
+      "    var emailInput = box.querySelector(\"#lf-runner-email\");",
+      "    var passInput = box.querySelector(\"#lf-runner-pass\");",
+      "    var loginBtn = box.querySelector(\"#lf-runner-loginbtn\");",
       "    var stopped = false, controller = null;",
       "    stopEl.addEventListener(\"click\", function () { stopped = true; if (controller) { try { controller.abort(); } catch (e) {} } statusEl.textContent = \"Stopping…\"; });",
       "    closeEl.addEventListener(\"click\", function () { stopped = true; if (controller) { try { controller.abort(); } catch (e) {} } box.remove(); });",
+      "    if (!/(^|\\.)leopardsweb\\.com$/i.test(location.hostname) && !/^(localhost|127\\.0\\.0\\.1)$/i.test(location.hostname)) {",
+      "      statusEl.textContent = \"Ye script sirf https://leopardsweb.com/leop/ tab me chalayein — GitHub Pages par nahi.\";",
+      "      box.style.background = \"#7f1d1d\";",
+      "      return;",
+      "    }",
+      "    function askLogin(reason) {",
+      "      return new Promise(function (resolve) {",
+      "        loginBox.style.display = \"block\";",
+      "        loginErr.textContent = reason || \"\";",
+      "        if (CREDS && CREDS.email && !emailInput.value) emailInput.value = CREDS.email;",
+      "        statusEl.textContent = \"Leopards login zaroori hai — Email & Password enter karke Login & Send dabayein.\";",
+      "        loginBtn.disabled = false;",
+      "        loginBtn.onclick = async function () {",
+      "          if (stopped) { resolve(false); return; }",
+      "          var em = emailInput.value.trim(), pw = passInput.value;",
+      "          if (!em || !pw) { loginErr.textContent = \"Email aur password dono likhein.\"; return; }",
+      "          loginBtn.disabled = true;",
+      "          loginErr.textContent = \"\";",
+      "          statusEl.textContent = \"Leopards portal login ho raha hai…\";",
+      "          try {",
+      "            await portalLogin(em, pw);",
+      "            var okLogin = await checkLoggedIn();",
+      "            if (okLogin) { loginBox.style.display = \"none\"; statusEl.textContent = \"Login successful ✓\"; resolve(true); return; }",
+      "            loginErr.textContent = \"Login confirm nahi hua — email/password check karein.\";",
+      "          } catch (err) {",
+      "            loginErr.textContent = err && err.message ? err.message : String(err);",
+      "          }",
+      "          loginBtn.disabled = false;",
+      "          statusEl.textContent = \"Login fail — dobara try karein.\";",
+      "        };",
+      "        passInput.onkeydown = function (e) { if (e.key === \"Enter\") loginBtn.click(); };",
+      "      });",
+      "    }",
       "    var chunks;",
       "    try { chunks = await loadChunks(); }",
       "    catch (err) { statusEl.textContent = \"Payload load fail: \" + err; return; }",
+      "    var loggedIn = await checkLoggedIn();",
+      "    var loginReason = \"\";",
+      "    if (!loggedIn && CREDS && CREDS.email && CREDS.password) {",
+      "      statusEl.textContent = \"Leopards portal auto-login ho raha hai…\";",
+      "      try { await portalLogin(CREDS.email, CREDS.password); }",
+      "      catch (err) { loginReason = \"Auto-login fail: \" + (err && err.message ? err.message : err); }",
+      "      loggedIn = await checkLoggedIn();",
+      "      if (loggedIn) { loginReason = \"\"; statusEl.textContent = \"Auto-login successful ✓\"; }",
+      "    }",
+      "    if (!loggedIn && !stopped) {",
+      "      var loginOk = await askLogin(loginReason);",
+      "      if (!loginOk) return;",
+      "    }",
+      "    if (stopped) return;",
       "    var requests = [];",
       "    for (var ci = 0; ci < chunks.length; ci++) {",
       "      for (var ti = 0; ti < META.types.length; ti++) {",
@@ -729,21 +918,34 @@
     ].join("\n");
   }
 
-  async function downloadRunner() {
+  async function downloadRunner(useLoginCreds) {
     var opts = readOptions();
+    var isLoginTab = !!useLoginCreds;
+    var msgEl = isLoginTab ? setLoginMsg : setMsg;
     if (!opts.types.length) {
-      setMsg("Kam az kam ek request type (Type 4 ya Type 5) select karein.", "err");
+      msgEl("Kam az kam ek request type (Type 4 ya Type 5) select karein.", "err");
       return;
+    }
+    var creds = null;
+    if (isLoginTab) {
+      creds = readCredentials();
+      if (!creds.email || !creds.password) {
+        setLoginMsg("Leopards Email/Username aur Password dono likhein, phir Auto-Login Runner banayein.", "err");
+        if (!creds.email && $("leopardsLoginEmail")) $("leopardsLoginEmail").focus();
+        else if ($("leopardsLoginPassword")) $("leopardsLoginPassword").focus();
+        return;
+      }
+      saveStoredLogin();
     }
     invalidateValues();
     var values = getValues(opts.scope);
     if (!values.length) {
-      setMsg("Column C me koi value nahi mili.", "err");
+      msgEl("Column C me koi value nahi mili.", "err");
       return;
     }
-    var btn = $("leopardsRunnerBtn");
+    var btn = isLoginTab ? $("leopardsAutoRunnerBtn") : $("leopardsRunnerBtn");
     if (btn) btn.disabled = true;
-    setMsg("Runner script ban raha hai…", "");
+    msgEl("Runner script ban raha hai…", "");
     try {
       var built = buildChunkStrings(values, opts.chunkSize);
       var payload = {
@@ -755,22 +957,29 @@
       };
       var json = JSON.stringify(payload);
       var b64 = await gzipBase64(json);
-      var script = buildRunnerScript(json, b64);
+      var script = buildRunnerScript(json, b64, creds);
       var blob = new Blob([script], { type: "text/javascript;charset=utf-8" });
       var url = URL.createObjectURL(blob);
-      trigDownloadUrl(url, "leopards-bulk-runner.js");
+      var fileName = creds ? "leopards-auto-login-runner.js" : "leopards-bulk-runner.js";
+      trigDownloadUrl(url, fileName);
       setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 60000);
       state.chunks = built.chunks;
       state.counts = built.counts;
       state.opts = opts;
-      setMsg("Runner download ho gaya (" + fmtBytes(blob.size) + "). Ab Leopards ERP tab (logged in) me DevTools → Console kholein aur is file ka content paste/run karein — wahi " +
-        fmtInt(built.chunks.length * opts.types.length) + " requests same-origin session ke sath jayengi.", "ok");
+      var reqCount = built.chunks.length * opts.types.length;
+      if (creds) {
+        setLoginMsg("Auto-Login Runner download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests). Ab Leopards ERP tab (https://leopardsweb.com/leop/) me DevTools → Console/Snippets me is file ka content paste/run karein — script pehle aap ke Email/Password se login karegi (already logged in ho to skip) aur phir responses download karegi.", "ok");
+      } else {
+        setMsg("Runner download ho gaya (" + fmtBytes(blob.size) + "). Ab Leopards ERP tab me DevTools → Console/Snippets me is file ka content paste/run karein — agar login nahi hain to runner apne panel me Email/Password poochhega, phir " +
+          fmtInt(reqCount) + " requests same-origin session ke sath jayengi.", "ok");
+      }
     } catch (err) {
-      setMsg("Runner script fail: " + (err && err.message ? err.message : String(err)), "err");
+      msgEl("Runner script fail: " + (err && err.message ? err.message : String(err)), "err");
     } finally {
-      var foot = $("leopardsFootNote");
       var values2 = getValues(opts.scope);
-      if (btn) btn.disabled = !(values2.length > 0 && opts.types.length > 0 && !state.running);
+      var canRun = values2.length > 0 && opts.types.length > 0 && !state.running;
+      if ($("leopardsRunnerBtn")) $("leopardsRunnerBtn").disabled = !canRun;
+      if ($("leopardsAutoRunnerBtn")) $("leopardsAutoRunnerBtn").disabled = !canRun;
     }
   }
 
@@ -792,6 +1001,8 @@
     renderResults();
     updateProgress(0, 0);
     setMsg("", "");
+    setLoginMsg("", "");
+    switchTab("fetch");
     var fromEl = $("leopardsFrom");
     var toEl = $("leopardsTo");
     if (fromEl && !fromEl.value) fromEl.value = todayYmd();
@@ -808,6 +1019,8 @@
     modal.hidden = true;
     if (!document.querySelector(".modal-backdrop:not([hidden])")) document.body.style.overflow = "";
     if (!state.running) cleanupDownloads();
+    var rem = $("leopardsLoginRemember");
+    if ((!rem || !rem.checked) && $("leopardsLoginPassword")) $("leopardsLoginPassword").value = "";
   }
 
   function init() {
@@ -850,7 +1063,37 @@
     var stopBtn = $("leopardsStopBtn");
     if (stopBtn) stopBtn.addEventListener("click", stopRun);
     var runnerBtn = $("leopardsRunnerBtn");
-    if (runnerBtn) runnerBtn.addEventListener("click", downloadRunner);
+    if (runnerBtn) runnerBtn.addEventListener("click", function () { downloadRunner(false); });
+    var autoRunnerBtn = $("leopardsAutoRunnerBtn");
+    if (autoRunnerBtn) autoRunnerBtn.addEventListener("click", function () { downloadRunner(true); });
+    document.querySelectorAll("[data-leopards-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () { switchTab(btn.getAttribute("data-leopards-tab")); });
+    });
+    var showBtn = $("leopardsLoginShow");
+    if (showBtn) {
+      showBtn.addEventListener("click", function () {
+        var pw = $("leopardsLoginPassword");
+        if (!pw) return;
+        var show = pw.type === "password";
+        pw.type = show ? "text" : "password";
+        showBtn.setAttribute("aria-pressed", show ? "true" : "false");
+        showBtn.textContent = show ? "🙈" : "👁";
+      });
+    }
+    var remEl = $("leopardsLoginRemember");
+    if (remEl) remEl.addEventListener("change", saveStoredLogin);
+    ["leopardsLoginEmail", "leopardsLoginPassword"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.addEventListener("input", function () {
+        if ($("leopardsLoginRemember") && $("leopardsLoginRemember").checked) saveStoredLogin();
+      });
+    });
+    var stored = loadStoredLogin();
+    if (stored) {
+      if ($("leopardsLoginEmail")) $("leopardsLoginEmail").value = stored.email || "";
+      if ($("leopardsLoginPassword")) $("leopardsLoginPassword").value = stored.password || "";
+      if (remEl) remEl.checked = true;
+    }
     var fromEl = $("leopardsFrom");
     var toEl = $("leopardsTo");
     if (fromEl && !fromEl.value) fromEl.value = todayYmd();

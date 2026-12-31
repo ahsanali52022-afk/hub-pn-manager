@@ -1249,4 +1249,33 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
 .lf-results .lf-sending { color: #1d4ed8; font-weight: 700; }
 .lf-results tr.lf-row-active td { background: #eff6ff; }
 .lf-results a.lf-dl { font-weight: 700; color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
-#leopardsRunnerBtn:disabled, #leopardsGoBtn:disabled { opacity: 0.55; cursor: not-allowed; }
+#leopardsRunnerBtn:disabled, #leopardsGoBtn:disabled, #leopardsAutoRunnerBtn:disabled { opacity: 0.55; cursor: not-allowed; }
+.lf-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin: -4px 0 14px; }
+.lf-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  background: transparent;
+  padding: 8px 14px;
+  border-radius: 10px 10px 0 0;
+  font-weight: 700;
+  font-size: 13px;
+  color: #64748b;
+  cursor: pointer;
+  position: relative;
+  top: 1px;
+}
+.lf-tab:hover { color: #1e293b; background: #f8fafc; }
+.lf-tab.active { color: #4338ca; background: #eef2ff; border-color: #c7d2fe; }
+.lf-tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #eef2ff; }
+.lf-login-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: #fff; }
+.lf-login-grid { margin-bottom: 10px; }
+.lf-pw-wrap { display: flex; gap: 6px; align-items: center; }
+.lf-pw-wrap input { flex: 1 1 auto; min-width: 0; }
+.lf-pw-toggle { flex: 0 0 auto; padding: 6px 9px; line-height: 1; }
+.lf-remember { margin: 0 0 10px; font-size: 12.5px; flex-direction: row !important; align-items: flex-start; gap: 7px !important; }
+.lf-remember .muted { font-weight: 500; }
+.lf-login-note { margin-bottom: 10px; }
+.lf-warn-box { font-size: 12px; line-height: 1.5; background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 9px 11px; margin: 0 0 12px; color: #991b1b; }
+.lf-login-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.lf-open-link { font-size: 12.5px; font-weight: 700; color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
