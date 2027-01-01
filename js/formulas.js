@@ -47,6 +47,28 @@
   const STORE_EPOCH_UTC = Date.UTC(1899, 11, 30);
   const DAY_MS = 86400000;
 
+  /* Slash-date interpretation. The imported/published rows are US M/D/YYYY
+   * (e.g. 12/29/2026, 05/06/2026 = 6 May). If month-first is not a valid
+   * date the parser falls back to D/M/YYYY; the preference can be changed
+   * from the "Fix Dates & Formulas" button and is saved per browser. */
+  const SLASH_ORDER_KEY = "hubpn_slash_date_order";
+  let slashDateOrder = "mdy";
+  try {
+    const savedOrder = global.localStorage && global.localStorage.getItem(SLASH_ORDER_KEY);
+    if (savedOrder === "dmy" || savedOrder === "mdy") slashDateOrder = savedOrder;
+  } catch (e) { /* localStorage unavailable */ }
+
+  function getSlashDateOrder() { return slashDateOrder; }
+  function setSlashDateOrder(order, persist) {
+    slashDateOrder = order === "dmy" ? "dmy" : "mdy";
+    if (persist !== false) {
+      try {
+        if (global.localStorage) global.localStorage.setItem(SLASH_ORDER_KEY, slashDateOrder);
+      } catch (e) { /* ignore */ }
+    }
+    return slashDateOrder;
+  }
+
   /* ---------------- small helpers ---------------- */
 
   function isErr(v) {
@@ -124,11 +146,16 @@
     if (m) {
       let a = +m[1], b = +m[2];
       const year = +m[3];
-      // Slash dates may be DD/MM/YYYY (existing data) or US M/D/YYYY
-      // (e.g. 12/29/2026 18:41, 12/15/2026). Try day-first first, then
-      // month-first when day-first is not a valid calendar date.
-      let serial = ymdToSerial(year, b, a);
-      if (serial === null) serial = ymdToSerial(year, a, b);
+      // Slash dates: preferred order (default US M/D/YYYY) with a safe
+      // fallback to the other order when the preferred reading is invalid.
+      let serial;
+      if (slashDateOrder === "dmy") {
+        serial = ymdToSerial(year, b, a);
+        if (serial === null) serial = ymdToSerial(year, a, b);
+      } else {
+        serial = ymdToSerial(year, a, b);
+        if (serial === null) serial = ymdToSerial(year, b, a);
+      }
       if (serial === null) return "#VALUE!";
       if (m[4] !== undefined) {
         const hh = +m[4], mi = +m[5], ss = m[6] ? +m[6] : 0;
@@ -563,6 +590,8 @@
     todaySerial: todaySerial,
     nowDateStr: nowDateStr,
     parseSerial: parseSerial,
+    getSlashDateOrder: getSlashDateOrder,
+    setSlashDateOrder: setSlashDateOrder,
     typedKey: typedKey,
     isErr: isErr,
 
@@ -1041,6 +1070,12 @@
         invalidateColCaches(t.col);
       }
       engine._tokCache.clear();
+    },
+
+    /** Rebuild lookup maps after a live lookup sheet (e.g. Sheet3) was edited. */
+    rebuildLookups() {
+      this._buildLookups();
+      return this.lookupSizes || {};
     },
 
     /** Human-readable list of loaded lookup sheets for the Help tab. */

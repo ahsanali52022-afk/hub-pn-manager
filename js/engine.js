@@ -632,6 +632,33 @@
 
     isHiddenStatusValue(v) { return isHiddenStatusValue(v); }
 
+    /**
+     * Counts of current rows whose status (Column P) is DS or DV.
+     * These rows stay out of the normal views and are shown in the separate DS / DV tab.
+     */
+    hiddenStatusCounts() {
+      const c = this.colIndex && this.colIndex.status;
+      if (c === undefined || c < 0 || !this.cols[c]) return { DS: 0, DV: 0, total: 0 };
+      const col = this.cols[c];
+      const ids = col.ids;
+      const dict = col.dict;
+      const edits = this.edits, deleted = this.deleted, pubDeleted = this.pubDeleted;
+      let ds = 0, dv = 0;
+      for (let i = 0; i < this.nBase; i++) {
+        if (deleted.has(i) || pubDeleted.has(i)) continue;
+        const ed = edits.size ? edits.get(i) : undefined;
+        const raw = ed && Object.prototype.hasOwnProperty.call(ed, c) ? ed[c] : dict[ids[i]];
+        const k = String(raw == null ? "" : raw).trim().toUpperCase();
+        if (k === "DS") ds++; else if (k === "DV") dv++;
+      }
+      for (let li = 0; li < this.local.length; li++) {
+        const raw = this.local[li].values[c];
+        const k = String(raw == null ? "" : raw).trim().toUpperCase();
+        if (k === "DS") ds++; else if (k === "DV") dv++;
+      }
+      return { DS: ds, DV: dv, total: ds + dv };
+    }
+
     deletedBaseCount() {
       if (!this.pubDeleted.size) return this.deleted.size;
       let c = this.deleted.size + this.pubDeleted.size;
@@ -1432,6 +1459,8 @@
         .map((f) => ({ c: f.c, text: (f.text || "").trim().toLowerCase() }))
         .filter((f) => f.c >= 0 && f.text !== "");
       const sort = opts.sort && opts.sort.c >= 0 ? opts.sort : null;
+      /* statusMode: "exclude" (default — hide DS/DV), "only" (DS/DV table), "all" */
+      const statusMode = opts.statusMode === "only" ? "only" : (opts.statusMode === "all" ? "all" : "exclude");
 
       const edits = this.edits;
       const deleted = this.deleted;
@@ -1454,13 +1483,20 @@
       if (!hasFilters) {
         out = new Array(n);
         let k = 0;
-        if (deleted.size === 0 && pubDeleted.size === 0 && edits.size === 0 && !hiddenStatusIds) {
+        if (statusMode === "all" && deleted.size === 0 && pubDeleted.size === 0 && edits.size === 0) {
           for (let i = 0; i < n; i++) out[k++] = i;
+        } else if (statusMode === "all") {
+          for (let i = 0; i < n; i++) {
+            if (deleted.has(i) || pubDeleted.has(i)) continue;
+            out[k++] = i;
+          }
         } else {
           for (let i = 0; i < n; i++) {
             if (deleted.has(i) || pubDeleted.has(i)) continue;
-            if (hiddenStatusIds && stIds && hiddenStatusIds.has(stIds[i])) continue;
-            if (edits.size && this.isHiddenStatus(i)) continue;
+            const hidden = edits.size && edits.has(i)
+              ? this.isHiddenStatus(i)
+              : !!(hiddenStatusIds && stIds && hiddenStatusIds.has(stIds[i]));
+            if (statusMode === "only" ? !hidden : hidden) continue;
             out[k++] = i;
           }
         }
@@ -1469,10 +1505,15 @@
         const mask = new Uint8Array(n);
         let alive = 0;
         for (let i = 0; i < n; i++) {
-          if (!deleted.has(i) && !pubDeleted.has(i) && !edits.has(i) &&
-              !(hiddenStatusIds && stIds && hiddenStatusIds.has(stIds[i]))) {
-            mask[i] = 1; alive++;
-          }
+          if (deleted.has(i) || pubDeleted.has(i)) continue;
+          const isEdited = edits.has(i);
+          const hidden = (stCol >= 0 && stIds)
+            ? (isEdited ? this.isHiddenStatus(i) : !!(hiddenStatusIds && hiddenStatusIds.has(stIds[i])))
+            : false;
+          if (statusMode === "exclude" && hidden) continue;
+          if (statusMode === "only" && !hidden) continue;
+          if (isEdited) continue; // matched later via _matchesGeneric
+          mask[i] = 1; alive++;
         }
         // quick equality filters (single value, ya values array = OR within column)
         for (let k = 0; k < quick.length && alive > 0; k++) {
@@ -1549,13 +1590,17 @@
       if (hasFilters && edits.size) {
         for (const idx of edits.keys()) {
           if (deleted.has(idx) || pubDeleted.has(idx)) continue;
-          if (this.isHiddenStatus(idx)) continue;
+          const hidden = this.isHiddenStatus(idx);
+          if (statusMode === "exclude" && hidden) continue;
+          if (statusMode === "only" && !hidden) continue;
           if (this._matchesGeneric(idx, quick, colFilters, tokens)) out.push(idx);
         }
       }
       for (let li = 0; li < this.local.length; li++) {
         const ref = n + li;
-        if (this.isHiddenStatus(ref)) continue;
+        const hidden = this.isHiddenStatus(ref);
+        if (statusMode === "exclude" && hidden) continue;
+        if (statusMode === "only" && !hidden) continue;
         if (!hasFilters || this._matchesGeneric(ref, quick, colFilters, tokens)) out.push(ref);
       }
 

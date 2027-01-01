@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=35" />
+  <link rel="stylesheet" href="css/style.css?v=37" />
 </head>
 <body>
   <header class="topbar">
@@ -23,6 +23,8 @@
       </div>
       <nav class="tabs" aria-label="Primary">
         <button class="tab active" data-view="table">Table</button>
+        <button class="tab" data-view="dsdv">DS / DV</button>
+        <button class="tab" data-view="sheet3">Sheet 3</button>
         <button class="tab" data-view="dashboard">Dashboard</button>
         <button class="tab" data-view="lastactivity">Last Activity</button>
         <button class="tab" data-view="logisticscod">Logistics COD</button>
@@ -72,6 +74,7 @@
               <button class="btn" id="exportBtn">⇩ Export</button>
               <button class="btn" id="dedupeBtn" title="Kisi column ki duplicate values wali extra rows remove karein">⧉ Remove Duplicates</button>
               <button class="btn" id="bulkRemoveBtn" title="List, filtered result ya poore table se rows bulk me remove karein">🗑 Bulk Remove</button>
+              <button class="btn" id="dateFixBtn" title="Date format set karein aur tamam formulas dobara calculate karein">🛠 Fix Dates &amp; Formulas</button>
               <button class="btn" type="button" data-leopards-fetch title="Column C (cn,) ki values ko 40,000 ke chunks me Leopards Bulk Reports par bhejein (type 4 + type 5)">⇄ Leopards Bulk Fetch</button>
             </div>
             <div class="actions">
@@ -108,6 +111,107 @@
               <button class="btn btn-sm" id="lastPage" title="Last page">»</button>
               <span class="pager-jump">Go to
                 <input type="number" id="pageJump" class="input input-sm" min="1" value="1" />
+              </span>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- ================= DS / DV VIEW ================= -->
+      <section class="view" id="view-dsdv">
+        <article class="card table-card">
+          <div class="toolbar">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+              <input type="search" id="dsdvSearch" class="search-input" autocomplete="off" placeholder="DS / DV rows me search karein… CN, consignee, city, courier, remarks" />
+              <button class="search-clear" id="dsdvSearchClear" aria-label="Clear search" hidden>✕</button>
+            </div>
+            <div class="actions" id="dsdvStatusBtns" role="group" aria-label="DS / DV status filter">
+              <button type="button" class="btn btn-sm btn-primary" data-dsdv-status="ALL">All <span class="count-badge" id="dsdvCountAll">0</span></button>
+              <button type="button" class="btn btn-sm" data-dsdv-status="DS">DS <span class="count-badge" id="dsdvCountDS">0</span></button>
+              <button type="button" class="btn btn-sm" data-dsdv-status="DV">DV <span class="count-badge" id="dsdvCountDV">0</span></button>
+            </div>
+            <button type="button" class="btn btn-sm" id="dsdvExportBtn">⇩ Export CSV</button>
+          </div>
+          <p class="muted" id="dsdvInfoLine" style="margin:0 0 10px">Sirf <strong>DS</strong> aur <strong>DV</strong> status wali rows — baqi tamam tables / reports me ye rows show nahi hoti. Row par click kar ke edit karein; header par click se sort.</p>
+          <div class="table-wrap" id="dsdvTableWrap">
+            <table class="sheet-table" id="dsdvTable">
+              <colgroup id="dsdvColgroup"></colgroup>
+              <thead id="dsdvThead"></thead>
+              <tbody id="dsdvTbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot">
+            <span class="muted" id="dsdvTableInfo">—</span>
+            <div class="pager">
+              <label class="muted pager-size">Rows
+                <select id="dsdvPageSize" class="input input-sm">
+                  <option value="25">25</option>
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                  <option value="200">200</option>
+                </select>
+              </label>
+              <button class="btn btn-sm" id="dsdvFirstPage" title="First page">«</button>
+              <button class="btn btn-sm" id="dsdvPrevPage">‹ Prev</button>
+              <span id="dsdvPageNum" class="page-num">1 / 1</span>
+              <button class="btn btn-sm" id="dsdvNextPage">Next ›</button>
+              <button class="btn btn-sm" id="dsdvLastPage" title="Last page">»</button>
+              <span class="pager-jump">Go to
+                <input type="number" id="dsdvPageJump" class="input input-sm" min="1" value="1" />
+              </span>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- ================= SHEET 3 VIEW ================= -->
+      <section class="view" id="view-sheet3">
+        <article class="card table-card">
+          <div class="card-head">
+            <div>
+              <h2>Sheet 3 — Live Lookup Sheet</h2>
+              <p class="muted">Workbook ki <strong>Sheet3</strong> (8,674 rows × 30 columns) yahan live hai. Jo cell edit karenge wo foran <code>all</code> sheet ke formulas par apply hoga — <strong>AD</strong> (Sheet3!AH), <strong>AI</strong> (Sheet3!M:N), <strong>AN</strong> (Sheet3!AA:AC) aur <strong>BB</strong> (Sheet3!E:F) — aur poora data live recalculate hoga. Changes isi browser me save hote hain.</p>
+              <p class="muted" id="sheet3Meta">Sheet3 loading…</p>
+            </div>
+            <div class="card-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="sheet3ResetBtn" disabled>Reset Sheet3 edits</button>
+              <button type="button" class="btn btn-sm" id="sheet3ExportBtn">⇩ Export CSV</button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+              <input type="search" id="sheet3Search" class="search-input" autocomplete="off" placeholder="Sheet3 me search karein… code, city, zone, brand, status, client" />
+              <button class="search-clear" id="sheet3SearchClear" aria-label="Clear search" hidden>✕</button>
+            </div>
+            <span class="muted" id="sheet3EditsInfo"></span>
+          </div>
+          <div class="table-wrap" id="sheet3TableWrap">
+            <table class="sheet-table" id="sheet3Table">
+              <colgroup id="sheet3Colgroup"></colgroup>
+              <thead id="sheet3Thead"></thead>
+              <tbody id="sheet3Tbody"></tbody>
+            </table>
+          </div>
+          <div class="table-foot">
+            <span class="muted" id="sheet3TableInfo">—</span>
+            <div class="pager">
+              <label class="muted pager-size">Rows
+                <select id="sheet3PageSize" class="input input-sm">
+                  <option value="25">25</option>
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                  <option value="200">200</option>
+                </select>
+              </label>
+              <button class="btn btn-sm" id="sheet3FirstPage" title="First page">«</button>
+              <button class="btn btn-sm" id="sheet3PrevPage">‹ Prev</button>
+              <span id="sheet3PageNum" class="page-num">1 / 1</span>
+              <button class="btn btn-sm" id="sheet3NextPage">Next ›</button>
+              <button class="btn btn-sm" id="sheet3LastPage" title="Last page">»</button>
+              <span class="pager-jump">Go to
+                <input type="number" id="sheet3PageJump" class="input input-sm" min="1" value="1" />
               </span>
             </div>
           </div>
@@ -414,9 +518,10 @@
             <li><strong>Update Data</strong> file ke records ko selectable match column (default CN) se existing rows me match kar ke bulk update karta hai — sirf matching rows update hoti hain, unmatched rows skip ho jati hain aur koi nayi row add nahi hoti (naye records ke liye alag <strong>Import Data</strong> use karein).</li>
             <li><strong>Remove Duplicates (by column)</strong> — Table toolbar me <strong>⧉ Remove Duplicates</strong> button. Kisi bhi column (default CN) ko choose karein, scope <strong>Poora table</strong> ya <strong>Current filtered result</strong> select karein, aur optional <strong>(blank) values</strong> ko bhi duplicate samjhein. Har value ki <strong>pehli row</strong> rehti hai (trim + case-insensitive match), baqi duplicate rows local delete hoti hain; preview me top duplicate groups, delete hone wali rows aur protected published rows ki ginti dikhti hai. Published rows kabhi delete nahi hoti (added rows edit ho sakti hain). Ye delete <strong>Reset local changes</strong> se reversible hai jab tak publish na karein; publish ke baad permanent shared delete ban jati hai.</li>
             <li><strong>Bulk Remove Rows</strong> — Table toolbar me <strong>🗑 Bulk Remove</strong> button. Teen modes: <strong>Pasted list</strong> (CN ya kisi bhi column ki values paste karein — har line, comma ya space se separated; matching trim + case-insensitive, CN ka trailing comma ignore), <strong>Current filtered result</strong> (table ke active filters ki saari rows), ya <strong>Poora table</strong>. Preview me matching/deletable rows, protected published rows (skip) aur unmatched values ki tafseel dikhti hai; confirmation checkbox tick karne ke baad hi Remove button chalta hai. Deletes local hain — <strong>Reset local changes</strong> se reversible jab tak publish na karein; publish ke baad shared permanent delete ban jati hai.</li>
-            <li><strong>Hidden statuses</strong> — status (Column P) <code>DS</code> aur <code>DV</code> wali rows tamam tables / views (main table, Dashboard, Last Activity, Logistics COD, drill-downs, exports) me show nahi hoti; data base me safe rehta hai aur status filter options me bhi DS/DV nahi aate.</li>
+            <li><strong>DS / DV separate table</strong> — status (Column P) <code>DS</code> aur <code>DV</code> wali rows tamam normal tables / views (main table, Dashboard, Last Activity, Logistics COD, drill-downs, exports) me show nahi hoti; un ke liye alag <strong>DS / DV</strong> tab table hai jahan All / DS / DV filter, search, sorting, paging, edit/delete aur Export CSV sab available hai. Data base me rows safe rehti hain aur normal status filter options me DS/DV nahi aate.</li>
+            <li><strong>Sheet 3 live lookup</strong> — <strong>Sheet 3</strong> tab me workbook ki lookup sheet Sheet3 (8,674 rows × 30 columns) live edit ho sakti hai. Kisi bhi cell/row ko edit karke Save &amp; Recalculate karne par lookup maps foran rebuild hote hain aur <code>all</code> sheet ke formulas — AD (Sheet3!AH), AI (Sheet3!M:N), AN (Sheet3!AA:AC), BB (Sheet3!E:F) — poore data par live recalculate ho jate hain. Changes isi browser me save rehte hain aur Reset Sheet3 edits se original values wapis aa jati hain.</li>
             <li><strong>Export</strong> - CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup. Bari files native <strong>Save As</strong> dialog ke zariye stream ho kar disk par save hoti hain; picker support na hone par normal download fallback chalta hai.</li>
-            <li><strong>Live Excel formulas</strong> — tamam 30 formula columns (<code>C, D, E, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, AT, BB, BC, BD, BE, BF, BH, BP, BQ</code>) har base row aur har local row par live calculate hoti hain — koi formula cell blank ya Excel error (<code>#N/A</code>, <code>#VALUE!</code> waghera) nahi dikhati; value na hone par formula ka clean fallback (<code>-</code>, aur l.a rang ke liye <code>No Activity</code>) aata hai. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. Formula date parser <code>YYYY-MM-DD</code>, <code>DD/MM/YYYY</code>, <code>D-MMM-YYYY</code> ke sath US slash dates <code>M/D/YYYY</code> aur <code>M/D/YYYY H:mm</code> (jaise <code>12/29/2026 18:41</code>, <code>12/15/2026</code>) bhi accept karta hai. <span id="helpFormulaStatus" class="muted">loading…</span></li>
+            <li><strong>Live Excel formulas</strong> — tamam 30 formula columns (<code>C, D, E, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, AT, BB, BC, BD, BE, BF, BH, BP, BQ</code>) har base row aur har local row par live calculate hoti hain — koi formula cell blank ya Excel error (<code>#N/A</code>, <code>#VALUE!</code> waghera) nahi dikhati; value na hone par formula ka clean fallback (<code>-</code>, aur l.a rang ke liye <code>No Activity</code>) aata hai. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. Formula date parser <code>YYYY-MM-DD</code>, <code>D-MMM-YYYY</code> aur slash dates <code>M/D/YYYY</code> / <code>M/D/YYYY H:mm</code> (default US format, jaise <code>12/29/2026 18:41</code>, <code>12/15/2026</code>; invalid reading par auto <code>D/M/YYYY</code> fallback) accept karta hai. Agar kabhi formula ya date result set karna ho to toolbar me <strong>🛠 Fix Dates &amp; Formulas</strong> button dabayein — wahan se slash date format (US <code>M/D/YYYY</code> ya EU <code>D/M/YYYY</code>) choose kar ke <strong>Apply &amp; Recalculate</strong> karne par tamam 30 formula columns foran dobara calculate ho jate hain (setting isi browser me save hoti hai, base data edit nahi hota). <span id="helpFormulaStatus" class="muted">loading…</span></li>
             <li><strong>NOW() live hai</strong> — ageing, SLA, status dates har baar page load / recalc par current local date (<code>NOW()</code>) se calculate hote hain, is liye excel ke purane cached values se ageing har roz barhti hai.</li>
             <li><strong>Local rows (add / import)</strong> — tamam 30 formula columns (incl. <code>D</code>, <code>E</code>, <code>AT</code>, <code>BH</code>, <code>BP</code>, <code>BQ</code>) khud auto calculate ho kar IndexedDB me save hoti hain; <code>A</code> index auto-number hota hai. Local row me <code>D</code> <code>B</code> se derive hota hai aur <code>BO</code> khali ho to tracking formulas ke liye <code>B</code> use hota hai. Base rows par formula cells edit nahi hoti.</li>
             <li><strong>Publish (shared updates)</strong> — jab aap ke paas personal local changes hon (add / edit / delete), <strong>Publish</strong> button dabayein. App GitHub Contents API se aap ke changes ko repo <code>ahsanali52022-afk/hub-pn-manager</code> ki <code>data/published.json</code> me merge + commit karta hai; phir live site ke tamam visitors ko woh changes dikhte hain. Iske liye GitHub <strong>Fine-grained PAT</strong> chahiye: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → repository <code>ahsanali52022-afk/hub-pn-manager</code> select karein → Permissions → Repository permissions → <strong>Contents: Read and write</strong>. Token sirf <code>api.github.com</code> par bheja jata hai aur (agar aap checkbox tick karein) sirf isi browser ke localStorage me save hota hai — kisi shared PC par save na karein. Publish ke baad aap ke personal changes clear ho jate hain; published added rows table me lock icon ke sath dikhti hain — un ke non-formula inputs (jaise <code>clarence</code>, <code>Remark a</code>, <code>clarence end</code>) edit ho sakte hain (save is browser me local override, phir Publish se sab ke liye update), magar delete nahi ho sakti, aur Reset par published values wapis aa jati hain. Dubara Publish karne par pehle se published changes ke sath merge hota hai (naye edits override, added-row edits <code>addedEdits</code> cell-by-cell merge, deletes union, added rows append). Network error par app requests retry karta hai aur PUT upload block ho to alternate GitHub Git Data API route se commit karta hai.</li>
@@ -431,7 +536,7 @@
           <div class="card-head">
             <div>
               <h2>Lookup sheets (formulas ke liye)</h2>
-              <p class="muted">Workbook ki lookup sheets original names ke sath <code>data/sheets/</code> me packaged hain — <code>Sheet3</code> apne hi workbook name se load hoti hai.</p>
+              <p class="muted">Workbook ki lookup sheets original names ke sath <code>data/sheets/</code> me packaged hain — <code>Sheet3</code> apne hi workbook name se load hoti hai aur <strong>Sheet 3</strong> tab me live editable hai (edits + Recalculate se <code>all</code> data ke formulas live update hote hain).</p>
             </div>
           </div>
           <ul class="info-list" id="helpLookupSheets">
@@ -808,6 +913,27 @@
     </div>
   </div>
 
+  <!-- ================= SHEET 3 ROW MODAL ================= -->
+  <div class="modal-backdrop" id="sheet3RowModal" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="sheet3RowTitle">
+      <div class="modal-head">
+        <h3 id="sheet3RowTitle">Edit Sheet3 Row</h3>
+        <button class="icon-btn" id="sheet3RowClose" aria-label="Close">✕</button>
+      </div>
+      <form id="sheet3RowForm">
+        <div class="modal-body modal-scroll">
+          <p class="hint" id="sheet3RowHint">Sheet3 cell edit karne par <code>all</code> sheet ke formulas live recalculate ho jayenge. Lookup columns: E/F → BB, M/N → AI, AA/AC → AN, AH → AD.</p>
+          <div class="form-grid form-grid-3" id="sheet3FormGrid"></div>
+          <div id="sheet3RowMsg" class="msg"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" id="sheet3RowCancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="sheet3RowSave">Save &amp; Recalculate</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ================= IMPORT MODAL ================= -->
   <div class="modal-backdrop" id="importModal" hidden>
     <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="importTitle">
@@ -1014,6 +1140,32 @@
     </div>
   </div>
 
+  <!-- ================= DATE / FORMULA FIX MODAL ================= -->
+  <div class="modal-backdrop" id="dateFixModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dateFixTitle">
+      <div class="modal-head">
+        <h3 id="dateFixTitle">Fix Dates &amp; Formulas</h3>
+        <button class="icon-btn" id="dateFixClose" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint">Agar kisi row ke formula ya date result me masla lage to yahan se date format set karein aur <strong>Apply &amp; Recalculate</strong> dabayein — tamam 30 formula columns foran dobara calculate ho jayenge. Base data edit nahi hota aur setting sirf isi browser me save hoti hai.</p>
+        <div class="form-block">
+          <h4>Slash date format (ambiguous dates ke liye)</h4>
+          <label class="radio"><input type="radio" name="dateFixOrder" value="mdy" checked /> <span><strong>US format M/D/YYYY</strong> — recommended (published imported rows isi format me hain; <code>05/06/2026</code> = 6 May, <code>12/29/2026</code> = 29 Dec)</span></label>
+          <label class="radio"><input type="radio" name="dateFixOrder" value="dmy" /> <span><strong>EU format D/M/YYYY</strong> — <code>05/06/2026</code> = 5 June, <code>29/12/2026</code> = 29 Dec</span></label>
+          <p class="muted" style="margin:6px 0 0">Dono formats me agar pehla reading invalid date ho (jaise <code>12/29/2026</code>) to parser automatically doosri reading try karta hai.</p>
+        </div>
+        <div class="publish-summary" id="dateFixSummary"></div>
+        <div id="dateFixMsg" class="msg"></div>
+      </div>
+      <div class="modal-foot">
+        <span class="muted col-foot-note">Formula recalculation tamam rows par live hoti hai · koi publish zaroori nahi</span>
+        <button type="button" class="btn btn-ghost" id="dateFixCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="dateFixGoBtn">Apply &amp; Recalculate</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= COLUMNS MODAL ================= -->
   <div class="modal-backdrop" id="columnsModal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="columnsTitle">
@@ -1182,14 +1334,14 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=35"></script>
-  <script src="js/formulas.js?v=35"></script>
-  <script src="js/last_activity.js?v=35"></script>
-  <script src="js/logistics_cod.js?v=35"></script>
-  <script src="js/multiselect.js?v=35"></script>
-  <script src="js/publish.js?v=35"></script>
-  <script src="js/app.js?v=35"></script>
-  <script src="js/dashboard.js?v=35"></script>
-  <script src="js/leopards_fetch.js?v=35"></script>
+  <script src="js/engine.js?v=37"></script>
+  <script src="js/formulas.js?v=37"></script>
+  <script src="js/last_activity.js?v=37"></script>
+  <script src="js/logistics_cod.js?v=37"></script>
+  <script src="js/multiselect.js?v=37"></script>
+  <script src="js/publish.js?v=37"></script>
+  <script src="js/app.js?v=37"></script>
+  <script src="js/dashboard.js?v=37"></script>
+  <script src="js/leopards_fetch.js?v=37"></script>
 </body>
 </html>

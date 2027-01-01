@@ -95,6 +95,16 @@
     visibleCols: [],
     refs: [],
   };
+  const dsdvState = {
+    search: "",
+    status: "ALL", // ALL | DS | DV
+    sort: null,
+    page: 1,
+    pageSize: 50,
+    refs: [],
+    counts: { DS: 0, DV: 0, total: 0 },
+    busy: false,
+  };
 
   function normVals(v) {
     if (Array.isArray(v)) {
@@ -529,6 +539,195 @@
     renderChips();
     renderFooterMeta();
     updateColFilterClearBtn();
+    if (isDsdvActive()) refreshDsdv({ resetPage: false });
+  }
+
+  /* ============================================================
+   * DS / DV separate table
+   * Shows only rows whose status (Column P) is DS or DV. These rows
+   * remain excluded from the main table and all reports/exports.
+   * ============================================================ */
+  function isDsdvActive() {
+    const v = document.getElementById("view-dsdv");
+    return !!(v && v.classList.contains("active"));
+  }
+
+  function dsdvFilterParams() {
+    const quick = [];
+    const c = IDX.status;
+    if (c !== undefined && c >= 0 && (dsdvState.status === "DS" || dsdvState.status === "DV")) {
+      quick.push({ c, values: [dsdvState.status] });
+    }
+    return { search: dsdvState.search, quick, sort: dsdvState.sort, statusMode: "only" };
+  }
+
+  function refreshDsdv(opts) {
+    opts = opts || {};
+    if (!engine.cols.length) return;
+    if (opts.resetPage) dsdvState.page = 1;
+    dsdvState.counts = engine.hiddenStatusCounts ? engine.hiddenStatusCounts() : dsdvState.counts;
+    const refs = engine.filterSorted(dsdvFilterParams());
+    if (!refs.length) dsdvState.page = 1;
+    dsdvState.refs = refs;
+    renderDsdvHead();
+    renderDsdvBody();
+    const ca = $("dsdvCountAll"), cd = $("dsdvCountDS"), cv = $("dsdvCountDV");
+    if (ca) ca.textContent = fmtInt(dsdvState.counts.total);
+    if (cd) cd.textContent = fmtInt(dsdvState.counts.DS);
+    if (cv) cv.textContent = fmtInt(dsdvState.counts.DV);
+    const btns = document.querySelectorAll("#dsdvStatusBtns [data-dsdv-status]");
+    for (let i = 0; i < btns.length; i++) {
+      const on = btns[i].dataset.dsdvStatus === dsdvState.status;
+      btns[i].classList.toggle("btn-primary", on);
+    }
+  }
+
+  function renderDsdvHead() {
+    const cols = state.visibleCols;
+    if (!cols.length) return;
+    const cg = $("dsdvColgroup");
+    if (cg) {
+      let cgHtml = `<col style="width:${ACTION_W}px" />`;
+      for (let i = 0; i < cols.length; i++) cgHtml += `<col style="width:${colWidth(cols[i])}px" />`;
+      cg.innerHTML = cgHtml;
+    }
+    let h1 = `<tr><th class="actions-th" style="width:${ACTION_W}px" title="Row actions">Actions</th>`;
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      const col = engine.cols[c];
+      const sticky = i === 0;
+      const sorted = dsdvState.sort && dsdvState.sort.c === c;
+      const cls = [];
+      if (col.numeric) cls.push("num");
+      if (sticky) cls.push("sticky-col");
+      if (sorted) cls.push("sorted");
+      const style = sticky ? ` style="left:${ACTION_W}px"` : "";
+      const ind = sorted ? (dsdvState.sort.dir === "asc" ? "▲" : "▼") : "";
+      const isFx = engine.isFormulaCol ? engine.isFormulaCol(c) : false;
+      const tip = `${col.header || "(blank)"} — column ${colX(c)}${isFx ? " · live formula" : ""} · click to sort`;
+      h1 += `<th class="${cls.join(" ")}" data-col="${c}"${style} title="${escAttr(tip)}">` +
+        `<div class="th-inner"><span class="th-text">${esc(col.header || "(blank)")}</span>` +
+        `<span class="th-col">${esc(colX(c))}</span>` +
+        (isFx ? `<span class="th-fx" title="Live formula column">ƒ</span>` : "") +
+        (ind ? `<span class="sort-ind">${ind}</span>` : "") +
+        `</div></th>`;
+    }
+    h1 += "</tr>";
+    $("dsdvThead").innerHTML = h1;
+  }
+
+  function renderDsdvBody() {
+    const cols = state.visibleCols;
+    const nCols = engine.cols.length;
+    const refs = dsdvState.refs;
+    const total = refs.length;
+    const size = dsdvState.pageSize;
+    const pages = Math.max(1, Math.ceil(total / size));
+    if (dsdvState.page > pages) dsdvState.page = pages;
+    if (dsdvState.page < 1) dsdvState.page = 1;
+    const start = total ? (dsdvState.page - 1) * size : 0;
+    const end = Math.min(total, start + size);
+    const tbody = $("dsdvTbody");
+    if (!cols.length) {
+      tbody.innerHTML = "";
+    } else if (!total) {
+      tbody.innerHTML = `<tr class="empty-row"><td colspan="${cols.length + 1}">Koi DS / DV row match nahi hui — search ya status filter change karein.</td></tr>`;
+    } else {
+      const vals = new Array(nCols);
+      const parts = [];
+      for (let i = start; i < end; i++) {
+        const ref = refs[i];
+        const isLocal = ref >= engine.nBase;
+        const isPub = isLocal && engine.isPublishedLocal(ref);
+        const isEdited = !isLocal && engine.edits.has(ref);
+        readRowValues(ref, vals);
+        const rowCls = isPub ? "row-published" : isLocal ? "row-local" : isEdited ? "row-edited" : "";
+        parts.push(`<tr data-ref="${ref}" class="${rowCls}">`);
+        if (isPub) {
+          parts.push(`<td class="actions-td"><div class="row-actions">` +
+            `<button type="button" class="icon-btn primary" data-act="edit" data-ref="${ref}" title="Edit published row (local save + Publish)">Edit</button>` +
+            `<span class="row-lock" title="Published (shared) row — delete nahi ho sakti">🔒</span>` +
+            `</div></td>`);
+        } else {
+          parts.push(`<td class="actions-td"><div class="row-actions">` +
+            `<button type="button" class="icon-btn primary" data-act="edit" data-ref="${ref}" title="Edit row">Edit</button>` +
+            `<button type="button" class="icon-btn danger" data-act="del" data-ref="${ref}" title="Delete row">Del</button>` +
+            `</div></td>`);
+        }
+        for (let k = 0; k < cols.length; k++) {
+          const c = cols[k];
+          const col = engine.cols[c];
+          const v = vals[c];
+          const sticky = k === 0;
+          const cls = [];
+          if (sticky) cls.push("sticky-col");
+          if (col.numeric) cls.push("num");
+          let content;
+          if (c === 15 && v) {
+            const safe = /^[A-Za-z0-9_-]{1,8}$/.test(v) ? ` st-${v.toUpperCase()}` : "";
+            content = `<span class="cell-badge${safe}">${esc(v)}</span>`;
+          } else if (v === "") {
+            cls.push("empty-val");
+            content = "";
+          } else {
+            content = esc(v);
+          }
+          const style = sticky ? ` style="left:${ACTION_W}px"` : "";
+          parts.push(`<td class="${cls.join(" ")}"${style} title="${escAttr(v)}">${content}</td>`);
+        }
+        parts.push("</tr>");
+      }
+      tbody.innerHTML = parts.join("");
+    }
+    let info;
+    if (!total) {
+      info = dsdvState.counts.total ? "No matching DS / DV rows" : "Koi DS / DV row nahi";
+    } else {
+      info = `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} DS / DV rows` +
+        (dsdvState.status !== "ALL" ? ` · status ${dsdvState.status}` : "") +
+        ` · Page ${fmtInt(dsdvState.page)} of ${fmtInt(pages)}`;
+    }
+    $("dsdvTableInfo").textContent = info;
+    $("dsdvPageNum").textContent = `${fmtInt(dsdvState.page)} / ${fmtInt(pages)}`;
+    const jump = $("dsdvPageJump");
+    jump.max = String(pages);
+    if (document.activeElement !== jump) jump.value = String(dsdvState.page);
+    $("dsdvFirstPage").disabled = $("dsdvPrevPage").disabled = dsdvState.page <= 1;
+    $("dsdvNextPage").disabled = $("dsdvLastPage").disabled = dsdvState.page >= pages;
+  }
+
+  function goDsdvPage(p) {
+    const total = dsdvState.refs.length;
+    const pages = Math.max(1, Math.ceil(total / dsdvState.pageSize));
+    p = Math.max(1, Math.min(pages, Number(p) || 1));
+    dsdvState.page = p;
+    renderDsdvBody();
+    const wrap = $("dsdvTableWrap");
+    if (wrap) wrap.scrollTop = 0;
+  }
+
+  async function exportDsdvCsv() {
+    if (dsdvState.busy) return;
+    if (!dsdvState.refs.length) { toast("DS / DV table me koi row nahi hai."); return; }
+    dsdvState.busy = true;
+    const btn = $("dsdvExportBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const refs = dsdvState.refs.slice();
+      const label = dsdvState.status === "ALL" ? "DS-DV" : dsdvState.status;
+      const filename = `${label}-${dateStamp()}.csv`;
+      const target = await openExportSink({ mode: "blob" }, EXPORT_MIME.csv);
+      await exportCsv(refs, target.sink);
+      const saved = await target.sink.finish();
+      downloadBlob(saved.blob, filename);
+      toast(`DS / DV CSV download ho gayi ✓ (${fmtInt(refs.length)} rows)`);
+    } catch (err) {
+      console.error(err);
+      toast("DS / DV export fail: " + (err && err.message ? err.message : String(err)));
+    } finally {
+      dsdvState.busy = false;
+      if (btn) btn.disabled = false;
+    }
   }
 
   /* ============================================================
@@ -658,6 +857,7 @@
     closeModal($("columnsModal"));
     renderHead();
     renderBody();
+    if (isDsdvActive()) refreshDsdv({ resetPage: false });
     $("tableWrap").scrollLeft = 0;
     toast(`${state.visibleCols.length} columns shown`);
   }
@@ -1447,6 +1647,618 @@
       setBulkRemoveMsg("Bulk remove failed: " + (err && err.message ? err.message : String(err)), "err");
       if (btn) { btn.disabled = false; btn.textContent = `Remove ${fmtInt(plan.deleteRefs.length)} Rows`; }
     }
+  }
+
+  /* ============================================================
+   * Fix Dates & Formulas
+   * ============================================================ */
+  let dateFixBusy = false;
+  let dateFixTimer = null;
+  let dateFixDiag = null;
+
+  function dateFixSelectedOrder() {
+    const el = document.querySelector('input[name="dateFixOrder"]:checked');
+    return el && el.value === "dmy" ? "dmy" : "mdy";
+  }
+  function setDateFixMsg(text, cls) {
+    const el = $("dateFixMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+  function dateFixDiagnostics() {
+    const keys = ["Q", "V", "AF", "BS"];
+    const colsByX = {};
+    engine.cols.forEach((col, i) => { if (keys.indexOf(col.x) !== -1) colsByX[col.x] = i; });
+    const cols = Object.keys(colsByX).map((x) => colsByX[x]);
+    let slash = 0, ambiguous = 0;
+    const samples = [];
+    const scanRef = (ref) => {
+      for (let k = 0; k < cols.length; k++) {
+        const raw = engine.getValue(ref, cols[k]);
+        const v = String(raw == null ? "" : raw).trim();
+        const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T]|$)/.exec(v);
+        if (!m) continue;
+        const a = +m[1], b = +m[2];
+        slash++;
+        if (a <= 12 && b <= 12) ambiguous++;
+        if (samples.length < 5) samples.push(v);
+      }
+    };
+    const del = engine.deleted || new Set();
+    const pubDel = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (del.has(i) || pubDel.has(i)) continue;
+      scanRef(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) scanRef(engine.nBase + li);
+    return { slash, ambiguous, samples };
+  }
+  function renderDateFixSummary() {
+    const sumEl = $("dateFixSummary");
+    if (!sumEl || !window.HubFormulas) return;
+    const current = window.HubFormulas.getSlashDateOrder ? window.HubFormulas.getSlashDateOrder() : "mdy";
+    const selected = dateFixSelectedOrder();
+    const curLabel = current === "dmy" ? "D/M/YYYY (EU)" : "M/D/YYYY (US)";
+    const selLabel = selected === "dmy" ? "D/M/YYYY (EU)" : "M/D/YYYY (US)";
+    const d = dateFixDiag;
+    const chips = [
+      `<span class="pub-chip">Current setting: ${esc(curLabel)}</span>`,
+      `<span class="pub-chip ${selected === current ? "add" : "edit"}">Apply par: ${esc(selLabel)}</span>`,
+    ];
+    if (d) {
+      chips.push(`<span class="pub-chip">${fmtInt(d.slash)} slash-date values</span>`);
+      if (d.ambiguous) chips.push(`<span class="pub-chip edit">${fmtInt(d.ambiguous)} ambiguous dates</span>`);
+    }
+    let note = "";
+    if (!d) {
+      note = "Dates check ho rahi hain…";
+    } else if (!d.slash) {
+      note = "Current data me koi slash-date value nahi mili — sab dates ISO / serial format me hain.";
+    } else if (d.ambiguous) {
+      note = `Ambiguous dates (dono numbers ≤12) selected format <strong>${esc(selLabel)}</strong> ke mutabiq interpret hongi. ` +
+        `Example: ${esc(d.samples.slice(0, 3).join(", "))}. Published imported rows US M/D/YYYY me hain, is liye US setting recommended hai.`;
+    } else {
+      note = "Tamam slash dates unambiguous hain — parser dono formats auto handle kar leta hai. Apply se formulas dobara calculate ho jayenge.";
+    }
+    sumEl.innerHTML = chips.join("") + `<span class="muted">${note}</span>`;
+  }
+  function setDateFixControlsBusy(busy) {
+    const btn = $("dateFixGoBtn");
+    if (btn) {
+      btn.disabled = !!busy;
+      btn.textContent = busy ? "Recalculating…" : "Apply & Recalculate";
+    }
+    for (const id of ["dateFixClose", "dateFixCancel"]) {
+      const el = $(id);
+      if (el) el.disabled = !!busy;
+    }
+    const radios = document.querySelectorAll('input[name="dateFixOrder"]');
+    for (let i = 0; i < radios.length; i++) radios[i].disabled = !!busy;
+  }
+  function openDateFixModal() {
+    if (!engine.cols.length || !window.HubFormulas || dateFixBusy) return;
+    const current = window.HubFormulas.getSlashDateOrder ? window.HubFormulas.getSlashDateOrder() : "mdy";
+    const radio = document.querySelector(`input[name="dateFixOrder"][value="${current}"]`);
+    if (radio) radio.checked = true;
+    setDateFixMsg("", "");
+    dateFixDiag = null;
+    setDateFixControlsBusy(false);
+    openModal($("dateFixModal"));
+    renderDateFixSummary();
+    clearTimeout(dateFixTimer);
+    dateFixTimer = setTimeout(() => {
+      if (!isModalOpen($("dateFixModal")) || dateFixBusy) return;
+      try {
+        dateFixDiag = dateFixDiagnostics();
+        renderDateFixSummary();
+      } catch (err) {
+        console.error(err);
+        setDateFixMsg("Date check failed: " + (err && err.message ? err.message : String(err)), "err");
+      }
+    }, 30);
+  }
+  function closeDateFixModal() {
+    if (dateFixBusy) return;
+    clearTimeout(dateFixTimer);
+    closeModal($("dateFixModal"));
+    dateFixDiag = null;
+  }
+  async function applyDateFix() {
+    if (dateFixBusy || !window.HubFormulas) return;
+    const order = dateFixSelectedOrder();
+    dateFixBusy = true;
+    setDateFixControlsBusy(true);
+    setDateFixMsg("Date setting save ho rahi hai aur tamam 30 formula columns recalculate ho rahe hain… (10–15 seconds lag sakte hain, modal band na karein)", "");
+    await new Promise((r) => setTimeout(r, 50));
+    try {
+      window.HubFormulas.setSlashDateOrder(order, true);
+      const st = window.HubFormulas.recalcAll(engine);
+      if (engine._persistLocalRange && engine.local.length) {
+        await engine._persistLocalRange(0, engine.local.length);
+      }
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: false });
+      refreshInsightViews();
+      renderHelpFormulaInfo();
+      dateFixBusy = false;
+      clearTimeout(dateFixTimer);
+      closeModal($("dateFixModal"));
+      dateFixDiag = null;
+      setDateFixControlsBusy(false);
+      const label = order === "dmy" ? "D/M/YYYY (EU)" : "M/D/YYYY (US)";
+      toast(`Date format set: ${label} ✓ · formulas recalculated` +
+        (st && st.ms ? ` (${fmtInt(st.ms)} ms)` : ""));
+    } catch (err) {
+      console.error(err);
+      dateFixBusy = false;
+      setDateFixControlsBusy(false);
+      setDateFixMsg("Fix failed: " + (err && err.message ? err.message : String(err)), "err");
+    }
+  }
+
+  /* ============================================================
+   * Sheet 3 — live editable lookup sheet
+   * Edits mutate the in-memory Sheet3 payload, rebuild lookup maps and
+   * recalculate all formulas so changes apply to the "all" data live.
+   * ============================================================ */
+  const SHEET3_FILE = "Sheet3.json.gz";
+  const SHEET3_EDIT_KEY = "hubpn_sheet3_edits_v1";
+  const SHEET3_LOOKUP_COLS = { E: 1, F: 1, M: 1, N: 1, AA: 1, AC: 1, AH: 1 };
+  const sheet3State = {
+    loaded: false,
+    columns: [],
+    headers: {},
+    rows: [],
+    orig: new Map(),      // row array index -> pristine row snapshot
+    edits: {},            // excel row number -> { colLetter: value }
+    search: "",
+    page: 1,
+    pageSize: 50,
+    filtered: [],
+    editingIdx: -1,
+    saveBusy: false,
+    resetBusy: false,
+    busy: false,
+  };
+
+  function sheet3Payload() {
+    const F = window.HubFormulas;
+    return F && F.sheets ? F.sheets[SHEET3_FILE] : null;
+  }
+  function sheet3Cell(row, ci) {
+    const v = row[ci + 1];
+    return v == null ? "" : String(v);
+  }
+  function sheet3Header(ci) {
+    const letter = sheet3State.columns[ci];
+    const h = sheet3State.headers ? sheet3State.headers[letter] : "";
+    return h ? `${letter} · ${h}` : letter;
+  }
+  function sheet3ColWidth(ci) {
+    const label = sheet3Header(ci);
+    return Math.min(190, Math.max(82, label.length * 7 + 44));
+  }
+  function sheet3EditCellCount() {
+    let n = 0;
+    for (const rowNo of Object.keys(sheet3State.edits || {})) {
+      const e = sheet3State.edits[rowNo];
+      if (e) n += Object.keys(e).length;
+    }
+    return n;
+  }
+  function sheet3EditRowCount() {
+    let n = 0;
+    for (const rowNo of Object.keys(sheet3State.edits || {})) {
+      if (sheet3State.edits[rowNo] && Object.keys(sheet3State.edits[rowNo]).length) n++;
+    }
+    return n;
+  }
+  function sheet3LoadEdits() {
+    let parsed = null;
+    try {
+      const raw = localStorage.getItem(SHEET3_EDIT_KEY);
+      if (raw) parsed = JSON.parse(raw);
+    } catch (e) { parsed = null; }
+    const clean = {};
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const rowNo of Object.keys(parsed)) {
+        if (!/^\d+$/.test(rowNo)) continue;
+        const src = parsed[rowNo];
+        if (!src || typeof src !== "object" || Array.isArray(src)) continue;
+        const out = {};
+        for (const letter of Object.keys(src)) {
+          if (!SHEET3_LOOKUP_COLS[letter] && sheet3State.columns.indexOf(letter) === -1) continue;
+          out[letter] = src[letter] == null ? "" : String(src[letter]);
+        }
+        if (Object.keys(out).length) clean[rowNo] = out;
+      }
+    }
+    sheet3State.edits = clean;
+  }
+  function sheet3SaveEdits() {
+    try {
+      if (Object.keys(sheet3State.edits).length) {
+        localStorage.setItem(SHEET3_EDIT_KEY, JSON.stringify(sheet3State.edits));
+      } else {
+        localStorage.removeItem(SHEET3_EDIT_KEY);
+      }
+    } catch (e) { console.warn("Sheet3 edits save nahi hue:", e); }
+  }
+  function sheet3ApplyStoredEdits() {
+    const rows = sheet3State.rows;
+    const idxByNo = new Map();
+    for (let i = 0; i < rows.length; i++) idxByNo.set(String(rows[i][0]), i);
+    const cols = sheet3State.columns;
+    for (const rowNo of Object.keys(sheet3State.edits)) {
+      const idx = idxByNo.get(rowNo);
+      if (idx === undefined) continue;
+      const row = rows[idx];
+      const ed = sheet3State.edits[rowNo];
+      let snap = sheet3State.orig.get(idx);
+      for (const letter of Object.keys(ed)) {
+        const ci = cols.indexOf(letter);
+        if (ci < 0) continue;
+        if (!snap) { snap = row.slice(); sheet3State.orig.set(idx, snap); }
+        row[ci + 1] = ed[letter];
+      }
+    }
+  }
+
+  /** Called in boot right after lookup sheets load, before attachFormulas recalc. */
+  function initSheet3Live() {
+    const payload = sheet3Payload();
+    if (!payload || !Array.isArray(payload.rows) || !Array.isArray(payload.columns)) {
+      sheet3State.loaded = false;
+      return;
+    }
+    sheet3State.loaded = true;
+    sheet3State.columns = payload.columns.slice();
+    sheet3State.headers = payload.headers || {};
+    sheet3State.rows = payload.rows;
+    sheet3State.orig = new Map();
+    sheet3LoadEdits();
+    sheet3ApplyStoredEdits();
+    if (sheet3EditCellCount() > 0 && window.HubFormulas && window.HubFormulas.rebuildLookups) {
+      window.HubFormulas.rebuildLookups();
+    }
+  }
+
+  function isSheet3Active() {
+    const v = document.getElementById("view-sheet3");
+    return !!(v && v.classList.contains("active"));
+  }
+
+  function refreshSheet3Table(opts) {
+    opts = opts || {};
+    if (!sheet3State.loaded) return;
+    if (opts.resetPage) sheet3State.page = 1;
+    const tokens = sheet3State.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const out = [];
+    const rows = sheet3State.rows;
+    const nCols = sheet3State.columns.length;
+    for (let i = 0; i < rows.length; i++) {
+      if (!tokens.length) { out.push(i); continue; }
+      const row = rows[i];
+      let ok = true;
+      for (let t = 0; t < tokens.length && ok; t++) {
+        const tok = tokens[t];
+        let found = false;
+        for (let ci = 0; ci < nCols; ci++) {
+          if (String(row[ci + 1] == null ? "" : row[ci + 1]).toLowerCase().indexOf(tok) !== -1) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) ok = false;
+      }
+      if (ok) out.push(i);
+    }
+    sheet3State.filtered = out;
+    renderSheet3Head();
+    renderSheet3Body();
+    const editCells = sheet3EditCellCount();
+    const editRows = sheet3EditRowCount();
+    const meta = $("sheet3Meta");
+    if (meta) {
+      const st = engine.formulaStatus ? engine.formulaStatus() : { loaded: false };
+      meta.textContent = `Sheet3 · ${fmtInt(rows.length)} rows × ${fmtInt(nCols)} columns · ` +
+        `${st.loaded ? "live formulas ✓" : "formulas loading"} · ` +
+        `local Sheet3 edits: ${fmtInt(editRows)} row${editRows === 1 ? "" : "s"} / ${fmtInt(editCells)} cell${editCells === 1 ? "" : "s"}`;
+    }
+    const ei = $("sheet3EditsInfo");
+    if (ei) {
+      ei.textContent = editCells
+        ? `${fmtInt(editCells)} edited cell${editCells === 1 ? "" : "s"} (${fmtInt(editRows)} row${editRows === 1 ? "" : "s"}) — changes all-sheet formulas par live apply hain`
+        : "Koi local Sheet3 edit nahi — original lookup values";
+    }
+    const resetBtn = $("sheet3ResetBtn");
+    if (resetBtn) resetBtn.disabled = editCells === 0 || sheet3State.busy;
+    const expBtn = $("sheet3ExportBtn");
+    if (expBtn) expBtn.disabled = sheet3State.busy;
+  }
+
+  function renderSheet3Head() {
+    const cols = sheet3State.columns;
+    const cg = $("sheet3Colgroup");
+    if (cg) {
+      let h = `<col style="width:${ACTION_W}px" /><col style="width:70px" />`;
+      for (let ci = 0; ci < cols.length; ci++) h += `<col style="width:${sheet3ColWidth(ci)}px" />`;
+      cg.innerHTML = h;
+    }
+    let html = `<tr><th class="actions-th" style="width:${ACTION_W}px">Actions</th><th style="width:70px">Row</th>`;
+    for (let ci = 0; ci < cols.length; ci++) {
+      const letter = cols[ci];
+      const isLk = !!SHEET3_LOOKUP_COLS[letter];
+      const title = `${sheet3Header(ci)}${isLk ? " · formula lookup column" : ""}`;
+      html += `<th class="${isLk ? "s3-lookup-th" : ""}" title="${escAttr(title)}">` +
+        `<div class="th-inner"><span class="th-text">${esc(sheet3Header(ci))}</span>` +
+        (isLk ? `<span class="th-fx" title="Formula lookup column — edit karne par all-sheet formulas recalc hote hain">ƒ</span>` : "") +
+        `</div></th>`;
+    }
+    html += "</tr>";
+    $("sheet3Thead").innerHTML = html;
+  }
+
+  function renderSheet3Body() {
+    const cols = sheet3State.columns;
+    const list = sheet3State.filtered;
+    const total = list.length;
+    const size = sheet3State.pageSize;
+    const pages = Math.max(1, Math.ceil(total / size));
+    if (sheet3State.page > pages) sheet3State.page = pages;
+    if (sheet3State.page < 1) sheet3State.page = 1;
+    const start = total ? (sheet3State.page - 1) * size : 0;
+    const end = Math.min(total, start + size);
+    const tbody = $("sheet3Tbody");
+    if (!total) {
+      tbody.innerHTML = `<tr class="empty-row"><td colspan="${cols.length + 2}">Koi Sheet3 row match nahi hui — search change karein.</td></tr>`;
+    } else {
+      const parts = [];
+      for (let k = start; k < end; k++) {
+        const idx = list[k];
+        const row = sheet3State.rows[idx];
+        const rowNo = String(row[0]);
+        const isEdited = !!(sheet3State.edits[rowNo] && Object.keys(sheet3State.edits[rowNo]).length);
+        parts.push(`<tr data-s3-idx="${idx}" class="${isEdited ? "row-edited" : ""}">`);
+        parts.push(`<td class="actions-td"><div class="row-actions">` +
+          `<button type="button" class="icon-btn primary" data-s3-act="edit" data-s3-idx="${idx}" title="Edit Sheet3 row">Edit</button>` +
+          `</div></td>`);
+        parts.push(`<td class="num" title="Excel row ${escAttr(rowNo)}">${esc(rowNo)}</td>`);
+        for (let ci = 0; ci < cols.length; ci++) {
+          const v = sheet3Cell(row, ci);
+          const letter = cols[ci];
+          const cls = [];
+          if (v === "") cls.push("empty-val");
+          const editedCell = !!(sheet3State.edits[rowNo] && Object.prototype.hasOwnProperty.call(sheet3State.edits[rowNo], letter));
+          if (editedCell) cls.push("s3-edited-cell");
+          parts.push(`<td class="${cls.join(" ")}" title="${escAttr(v)}">${esc(v)}</td>`);
+        }
+        parts.push("</tr>");
+      }
+      tbody.innerHTML = parts.join("");
+    }
+    let info;
+    if (!total) {
+      info = "No matching Sheet3 rows";
+    } else {
+      info = `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} Sheet3 rows` +
+        (total !== sheet3State.rows.length ? ` filtered (of ${fmtInt(sheet3State.rows.length)} total)` : "") +
+        ` · Page ${fmtInt(sheet3State.page)} of ${fmtInt(pages)}`;
+    }
+    $("sheet3TableInfo").textContent = info;
+    $("sheet3PageNum").textContent = `${fmtInt(sheet3State.page)} / ${fmtInt(pages)}`;
+    const jump = $("sheet3PageJump");
+    jump.max = String(pages);
+    if (document.activeElement !== jump) jump.value = String(sheet3State.page);
+    $("sheet3FirstPage").disabled = $("sheet3PrevPage").disabled = sheet3State.page <= 1;
+    $("sheet3NextPage").disabled = $("sheet3LastPage").disabled = sheet3State.page >= pages;
+  }
+
+  function goSheet3Page(p) {
+    const total = sheet3State.filtered.length;
+    const pages = Math.max(1, Math.ceil(total / sheet3State.pageSize));
+    p = Math.max(1, Math.min(pages, Number(p) || 1));
+    sheet3State.page = p;
+    renderSheet3Body();
+    const wrap = $("sheet3TableWrap");
+    if (wrap) wrap.scrollTop = 0;
+  }
+
+  function setSheet3RowMsg(text, cls) {
+    const el = $("sheet3RowMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "msg" + (cls ? " " + cls : "");
+  }
+  function setSheet3ModalBusy(busy) {
+    for (const id of ["sheet3RowSave", "sheet3RowCancel", "sheet3RowClose"]) {
+      const el = $(id);
+      if (el) el.disabled = !!busy;
+    }
+    const save = $("sheet3RowSave");
+    if (save) save.textContent = busy ? "Recalculating…" : "Save & Recalculate";
+    const inputs = document.querySelectorAll("#sheet3FormGrid input");
+    for (let i = 0; i < inputs.length; i++) inputs[i].disabled = !!busy;
+  }
+
+  function openSheet3RowModal(idx) {
+    if (!sheet3State.loaded || sheet3State.saveBusy) return;
+    const row = sheet3State.rows[idx];
+    if (!row) return;
+    sheet3State.editingIdx = idx;
+    const cols = sheet3State.columns;
+    const parts = [];
+    for (let ci = 0; ci < cols.length; ci++) {
+      const letter = cols[ci];
+      const isLk = !!SHEET3_LOOKUP_COLS[letter];
+      const h = sheet3State.headers ? sheet3State.headers[letter] : "";
+      parts.push(`<label data-s3col="${ci}">` +
+        `<span>${esc(h || letter)}<span class="f-col">${esc(letter)}</span>${isLk ? `<span class="f-fx" title="Formula lookup column">ƒ</span>` : ""}</span>` +
+        `<input id="s3f_${ci}" data-s3col="${ci}" type="text" autocomplete="off" spellcheck="false" value="${escAttr(sheet3Cell(row, ci))}" />` +
+        `</label>`);
+    }
+    $("sheet3FormGrid").innerHTML = parts.join("");
+    $("sheet3RowTitle").textContent = `Edit Sheet3 Row ${row[0]}`;
+    setSheet3RowMsg("", "");
+    setSheet3ModalBusy(false);
+    openModal($("sheet3RowModal"));
+    setTimeout(() => {
+      const el = $("s3f_0");
+      if (el) { el.focus(); if (el.select) el.select(); }
+    }, 30);
+  }
+  function closeSheet3RowModal() {
+    if (sheet3State.saveBusy) return;
+    closeModal($("sheet3RowModal"));
+    sheet3State.editingIdx = -1;
+  }
+
+  async function saveSheet3RowForm(e) {
+    e.preventDefault();
+    if (sheet3State.saveBusy || !sheet3State.loaded) return;
+    const idx = sheet3State.editingIdx;
+    const row = sheet3State.rows[idx];
+    if (!row) { closeSheet3RowModal(); return; }
+    const cols = sheet3State.columns;
+    const nCols = cols.length;
+    const newVals = new Array(nCols);
+    let changed = false;
+    let changedLookup = false;
+    let snap = sheet3State.orig.get(idx);
+    for (let ci = 0; ci < nCols; ci++) {
+      const inp = $("s3f_" + ci);
+      const v = inp ? inp.value : "";
+      newVals[ci] = v;
+      if (v !== sheet3Cell(row, ci)) {
+        changed = true;
+        if (SHEET3_LOOKUP_COLS[cols[ci]]) changedLookup = true;
+      }
+    }
+    if (!changed) {
+      setSheet3RowMsg("Koi change nahi hua.", "");
+      return;
+    }
+    if (!snap) { snap = row.slice(); sheet3State.orig.set(idx, snap); }
+    const rowNo = String(row[0]);
+    const ed = Object.assign({}, sheet3State.edits[rowNo] || {});
+    for (let ci = 0; ci < nCols; ci++) {
+      const letter = cols[ci];
+      const origVal = snap[ci + 1] == null ? "" : String(snap[ci + 1]);
+      if (newVals[ci] !== origVal) ed[letter] = newVals[ci];
+      else delete ed[letter];
+      row[ci + 1] = newVals[ci];
+    }
+    if (Object.keys(ed).length) sheet3State.edits[rowNo] = ed;
+    else delete sheet3State.edits[rowNo];
+    sheet3SaveEdits();
+    refreshSheet3Table({ resetPage: false });
+
+    setSheet3ModalBusy(true);
+    sheet3State.saveBusy = true;
+    sheet3State.busy = true;
+    const lookupMsg = changedLookup
+      ? "Sheet3 save ho gayi — lookup formulas recalculate ho rahe hain… (10–15 seconds)"
+      : "Sheet3 save ho gayi — koi lookup column change nahi hua, formulas wahi rahenge.";
+    setSheet3RowMsg(lookupMsg, "");
+    await new Promise((r) => setTimeout(r, 50));
+    try {
+      let st = null;
+      if (changedLookup) {
+        if (!window.HubFormulas) throw new Error("Formula engine loaded nahi hai.");
+        window.HubFormulas.rebuildLookups();
+        st = window.HubFormulas.recalcAll(engine);
+        if (engine._persistLocalRange && engine.local.length) {
+          await engine._persistLocalRange(0, engine.local.length);
+        }
+        refreshQuickSelects();
+        datalistsDirty = true;
+        applyFilters({ resetPage: false });
+        refreshInsightViews();
+        renderHelpFormulaInfo();
+      }
+      sheet3State.saveBusy = false;
+      sheet3State.busy = false;
+      setSheet3ModalBusy(false);
+      closeModal($("sheet3RowModal"));
+      sheet3State.editingIdx = -1;
+      refreshSheet3Table({ resetPage: false });
+      if (changedLookup) {
+        toast(`Sheet3 updated ✓ · all-sheet formulas recalculated` +
+          (st && st.ms ? ` (${fmtInt(st.ms)} ms)` : ""));
+      } else {
+        toast("Sheet3 updated ✓ (lookup columns unchanged — formulas same)");
+      }
+    } catch (err) {
+      console.error(err);
+      sheet3State.saveBusy = false;
+      sheet3State.busy = false;
+      setSheet3ModalBusy(false);
+      refreshSheet3Table({ resetPage: false });
+      setSheet3RowMsg("Sheet3 save/recalc fail: " + (err && err.message ? err.message : String(err)), "err");
+    }
+  }
+
+  async function resetSheet3Edits() {
+    if (sheet3State.busy || !sheet3State.loaded) return;
+    if (!sheet3EditCellCount()) { toast("Koi Sheet3 edit nahi hai."); return; }
+    if (!window.confirm("Sheet3 ke tamam local edits hata kar original lookup values wapis laayein? Is se all-sheet formulas dobara recalculate honge.")) return;
+    sheet3State.busy = true;
+    refreshSheet3Table({ resetPage: false });
+    const meta = $("sheet3Meta");
+    if (meta) meta.textContent = "Sheet3 reset ho rahi hai — formulas recalculate ho rahe hain… (10–15 seconds)";
+    await new Promise((r) => setTimeout(r, 50));
+    try {
+      const cols = sheet3State.columns;
+      for (const [idx, snap] of sheet3State.orig.entries()) {
+        const row = sheet3State.rows[idx];
+        if (!row || !snap) continue;
+        for (let ci = 0; ci < cols.length; ci++) row[ci + 1] = snap[ci + 1];
+      }
+      sheet3State.orig = new Map();
+      sheet3State.edits = {};
+      sheet3SaveEdits();
+      let st = null;
+      if (window.HubFormulas) {
+        window.HubFormulas.rebuildLookups();
+        st = window.HubFormulas.recalcAll(engine);
+        if (engine._persistLocalRange && engine.local.length) {
+          await engine._persistLocalRange(0, engine.local.length);
+        }
+      }
+      refreshQuickSelects();
+      datalistsDirty = true;
+      applyFilters({ resetPage: false });
+      refreshInsightViews();
+      renderHelpFormulaInfo();
+      sheet3State.busy = false;
+      refreshSheet3Table({ resetPage: false });
+      toast("Sheet3 edits reset ✓ · original values wapis" + (st && st.ms ? ` (${fmtInt(st.ms)} ms)` : ""));
+    } catch (err) {
+      console.error(err);
+      sheet3State.busy = false;
+      refreshSheet3Table({ resetPage: false });
+      toast("Sheet3 reset fail: " + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  function exportSheet3Csv() {
+    if (!sheet3State.loaded || sheet3State.busy) return;
+    const list = sheet3State.filtered.slice();
+    if (!list.length) { toast("Sheet3 me koi row export karne ke liye nahi."); return; }
+    const cols = sheet3State.columns;
+    let csv = "\uFEFF" + ["Excel Row"].concat(cols.map((_, ci) => sheet3Header(ci))).map(csvCell).join(",") + "\r\n";
+    const rows = sheet3State.rows;
+    for (let k = 0; k < list.length; k++) {
+      const row = rows[list[k]];
+      let line = csvCell(row[0]);
+      for (let ci = 0; ci < cols.length; ci++) line += "," + csvCell(sheet3Cell(row, ci));
+      csv += line + "\r\n";
+    }
+    downloadBlob(new Blob([csv], { type: EXPORT_MIME.csv }), `Sheet3-${dateStamp()}.csv`);
+    toast(`Sheet3 CSV download ho gayi ✓ (${fmtInt(list.length)} rows)`);
   }
 
   /* Refresh dashboard / last-activity pivots when their view is currently visible. */
@@ -2540,6 +3352,8 @@
   function switchView(view) {
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
+    if (view === "dsdv") refreshDsdv({ resetPage: false });
+    if (view === "sheet3") refreshSheet3Table({ resetPage: false });
     if (view === "dashboard" && window.HubDashboard) window.HubDashboard.show();
     if (view === "lastactivity" && window.HubLastActivity) window.HubLastActivity.show();
     if (view === "logisticscod" && window.HubLogisticsCOD) window.HubLogisticsCOD.show();
@@ -2698,6 +3512,138 @@
       }
     });
 
+    /* date / formula fix modal */
+    $("dateFixBtn").addEventListener("click", openDateFixModal);
+    $("dateFixClose").addEventListener("click", closeDateFixModal);
+    $("dateFixCancel").addEventListener("click", closeDateFixModal);
+    $("dateFixGoBtn").addEventListener("click", applyDateFix);
+    $("dateFixModal").addEventListener("change", (e) => {
+      if (e.target && e.target.name === "dateFixOrder") renderDateFixSummary();
+    });
+
+    /* DS / DV separate table */
+    let dsdvSearchTimer = null;
+    const onDsdvSearch = () => {
+      dsdvState.search = $("dsdvSearch").value;
+      $("dsdvSearchClear").hidden = !dsdvState.search;
+      clearTimeout(dsdvSearchTimer);
+      dsdvSearchTimer = setTimeout(() => refreshDsdv({ resetPage: true }), 220);
+    };
+    $("dsdvSearch").addEventListener("input", onDsdvSearch);
+    $("dsdvSearch").addEventListener("search", onDsdvSearch);
+    $("dsdvSearch").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        clearTimeout(dsdvSearchTimer);
+        dsdvState.search = $("dsdvSearch").value;
+        refreshDsdv({ resetPage: true });
+      }
+    });
+    $("dsdvSearchClear").addEventListener("click", () => {
+      clearTimeout(dsdvSearchTimer);
+      dsdvState.search = "";
+      $("dsdvSearch").value = "";
+      $("dsdvSearchClear").hidden = true;
+      refreshDsdv({ resetPage: true });
+      $("dsdvSearch").focus();
+    });
+    $("dsdvStatusBtns").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-dsdv-status]");
+      if (!btn) return;
+      dsdvState.status = btn.dataset.dsdvStatus;
+      refreshDsdv({ resetPage: true });
+    });
+    $("dsdvExportBtn").addEventListener("click", exportDsdvCsv);
+    $("dsdvThead").addEventListener("click", (e) => {
+      const th = e.target.closest("th[data-col]");
+      if (!th) return;
+      const c = Number(th.dataset.col);
+      if (dsdvState.sort && dsdvState.sort.c === c) {
+        dsdvState.sort = dsdvState.sort.dir === "asc" ? { c, dir: "desc" } : null;
+      } else {
+        dsdvState.sort = { c, dir: "asc" };
+      }
+      refreshDsdv({ resetPage: true });
+    });
+    $("dsdvTbody").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-act]");
+      if (btn) {
+        const ref = Number(btn.dataset.ref);
+        if (btn.dataset.act === "edit") openRowModal(ref);
+        else if (btn.dataset.act === "del") handleDeleteRow(ref);
+        return;
+      }
+      if (e.target.closest("td.actions-td")) return;
+      const tr = e.target.closest("tr[data-ref]");
+      if (!tr) return;
+      const ref = Number(tr.dataset.ref);
+      if (!Number.isNaN(ref)) openRowModal(ref);
+    });
+    $("dsdvPageSize").addEventListener("change", (e) => {
+      dsdvState.pageSize = Number(e.target.value) || 50;
+      dsdvState.page = 1;
+      renderDsdvBody();
+      $("dsdvTableWrap").scrollTop = 0;
+    });
+    $("dsdvFirstPage").addEventListener("click", () => goDsdvPage(1));
+    $("dsdvPrevPage").addEventListener("click", () => goDsdvPage(dsdvState.page - 1));
+    $("dsdvNextPage").addEventListener("click", () => goDsdvPage(dsdvState.page + 1));
+    $("dsdvLastPage").addEventListener("click", () => goDsdvPage(Math.max(1, Math.ceil(dsdvState.refs.length / dsdvState.pageSize))));
+    $("dsdvPageJump").addEventListener("change", (e) => goDsdvPage(e.target.value));
+
+    /* Sheet 3 live lookup table */
+    let sheet3SearchTimer = null;
+    const onSheet3Search = () => {
+      sheet3State.search = $("sheet3Search").value;
+      $("sheet3SearchClear").hidden = !sheet3State.search;
+      clearTimeout(sheet3SearchTimer);
+      sheet3SearchTimer = setTimeout(() => refreshSheet3Table({ resetPage: true }), 220);
+    };
+    $("sheet3Search").addEventListener("input", onSheet3Search);
+    $("sheet3Search").addEventListener("search", onSheet3Search);
+    $("sheet3Search").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        clearTimeout(sheet3SearchTimer);
+        sheet3State.search = $("sheet3Search").value;
+        refreshSheet3Table({ resetPage: true });
+      }
+    });
+    $("sheet3SearchClear").addEventListener("click", () => {
+      clearTimeout(sheet3SearchTimer);
+      sheet3State.search = "";
+      $("sheet3Search").value = "";
+      $("sheet3SearchClear").hidden = true;
+      refreshSheet3Table({ resetPage: true });
+      $("sheet3Search").focus();
+    });
+    $("sheet3ExportBtn").addEventListener("click", exportSheet3Csv);
+    $("sheet3ResetBtn").addEventListener("click", resetSheet3Edits);
+    $("sheet3Tbody").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-s3-act]");
+      if (btn) {
+        openSheet3RowModal(Number(btn.dataset.s3Idx));
+        return;
+      }
+      if (e.target.closest("td.actions-td")) return;
+      const tr = e.target.closest("tr[data-s3-idx]");
+      if (!tr) return;
+      openSheet3RowModal(Number(tr.dataset.s3Idx));
+    });
+    $("sheet3RowForm").addEventListener("submit", saveSheet3RowForm);
+    $("sheet3RowClose").addEventListener("click", closeSheet3RowModal);
+    $("sheet3RowCancel").addEventListener("click", closeSheet3RowModal);
+    $("sheet3RowModal").addEventListener("click", (e) => { if (e.target === $("sheet3RowModal")) closeSheet3RowModal(); });
+    $("sheet3PageSize").addEventListener("change", (e) => {
+      sheet3State.pageSize = Number(e.target.value) || 50;
+      sheet3State.page = 1;
+      renderSheet3Body();
+      $("sheet3TableWrap").scrollTop = 0;
+    });
+    $("sheet3FirstPage").addEventListener("click", () => goSheet3Page(1));
+    $("sheet3PrevPage").addEventListener("click", () => goSheet3Page(sheet3State.page - 1));
+    $("sheet3NextPage").addEventListener("click", () => goSheet3Page(sheet3State.page + 1));
+    $("sheet3LastPage").addEventListener("click", () => goSheet3Page(Math.max(1, Math.ceil(sheet3State.filtered.length / sheet3State.pageSize))));
+    $("sheet3PageJump").addEventListener("change", (e) => goSheet3Page(e.target.value));
+
     /* columns modal */
     $("columnsBtn").addEventListener("click", openColumnsModal);
     $("columnsClose").addEventListener("click", () => closeModal($("columnsModal")));
@@ -2842,6 +3788,7 @@
     $("publishModal").addEventListener("click", (e) => { if (e.target === $("publishModal")) closePublishModal(); });
     $("dedupeModal").addEventListener("click", (e) => { if (e.target === $("dedupeModal")) closeDedupeModal(); });
     $("bulkRemoveModal").addEventListener("click", (e) => { if (e.target === $("bulkRemoveModal")) closeBulkRemoveModal(); });
+    $("dateFixModal").addEventListener("click", (e) => { if (e.target === $("dateFixModal")) closeDateFixModal(); });
     $("columnsModal").addEventListener("click", (e) => { if (e.target === $("columnsModal")) closeModal($("columnsModal")); });
     $("importModal").addEventListener("click", (e) => { if (e.target === $("importModal")) closeImportModal(); });
     $("exportModal").addEventListener("click", (e) => { if (e.target === $("exportModal")) closeExportModal(); });
@@ -2850,9 +3797,11 @@
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
       if (isModalOpen($("rowModal"))) closeRowModal();
+      else if (isModalOpen($("sheet3RowModal"))) closeSheet3RowModal();
       else if (isModalOpen($("publishModal"))) closePublishModal();
       else if (isModalOpen($("dedupeModal"))) closeDedupeModal();
       else if (isModalOpen($("bulkRemoveModal"))) closeBulkRemoveModal();
+      else if (isModalOpen($("dateFixModal"))) closeDateFixModal();
       else if (isModalOpen($("columnsModal"))) closeModal($("columnsModal"));
       else if (isModalOpen($("importModal"))) closeImportModal();
       else if (isModalOpen($("exportModal"))) closeExportModal();
@@ -2933,6 +3882,7 @@
         $("loaderBar").style.width = pct + "%";
         $("loaderMsg").textContent = `Loading lookup sheet ${done}/${total}: ${meta.sheet} (${meta.file})…`;
       });
+      initSheet3Live();
       $("loaderTitle").textContent = "Recalculating live formulas…";
       $("loaderMsg").textContent = "NOW() ke sath 255,618 rows ke formulas calculate ho rahe hain…";
       $("loaderBar").style.width = "70%";

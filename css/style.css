@@ -1297,3 +1297,10 @@ main.container { padding-top: 18px; padding-bottom: 36px; }
 .lf-cors-banner code { background: rgba(124, 45, 18, 0.09); padding: 1px 4px; border-radius: 4px; }
 .lf-cors-banner a { color: #1d4ed8; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 .lf-login-grid label .muted { font-size: 10.5px; font-weight: 500; }
+
+/* Sheet 3 live lookup table + DS/DV table */
+.sheet-table tbody tr[data-s3-idx] td:not(.actions-td) { cursor: pointer; }
+.sheet-table tbody tr[data-s3-idx]:active td:not(.actions-td) { background: #dbeafe; }
+.sheet-table th.s3-lookup-th { background: #eef2ff; }
+.sheet-table td.s3-edited-cell { background: #fef3c7; font-weight: 700; }
+.sheet-table tbody tr.row-edited td.s3-edited-cell { background: #fde68a; }
