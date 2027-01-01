@@ -1199,6 +1199,8 @@
 
       const touchedEdits = new Map(); // baseRow -> edit object (copy)
       const dirtyLocal = new Set();   // local row refs
+      const dirtyPub = new Set();     // published added-row refs (updated via pubEdits)
+      const pendingPubEdits = new Map(); // published added-row index -> edit object (copy)
       const newRows = [];
       let added = 0, updated = 0, skipped = 0, unchanged = 0;
       let idxCounter = this.nextIndex();
@@ -1253,18 +1255,45 @@
           } else {
             const li = ref - this.nBase;
             const virtual = li >= this.local.length;
-            if (!virtual && this.local[li].pub) { unchanged++; continue; }
-            const lrVals = virtual ? newRows[li - this.local.length] : this.local[li].values;
+            const lr = virtual ? null : this.local[li];
+            const isPub = !!(!virtual && lr.pub);
+            const pubBase = isPub && Array.isArray(lr.pubValues) ? lr.pubValues : null;
+            let pubEd = null;
+            if (isPub) {
+              pubEd = pendingPubEdits.get(lr.pubIndex);
+              if (!pubEd) {
+                const cur = this.pubEdits.get(lr.pubIndex);
+                pubEd = cur ? Object.assign({}, cur) : {};
+              }
+            }
+            const lrVals = virtual ? newRows[li - this.local.length] : lr.values;
             const oldCross = crossCols ? crossCols.map((cc) => lrVals[cc] == null ? "" : String(lrVals[cc])) : null;
             let didChange = false;
             for (let c = 0; c < nCols; c++) {
               if (localFlags && localFlags[c]) continue;
               const nv = incoming[c];
               if (keepEmpty && nv === "") continue;
-              if (lrVals[c] !== nv) { lrVals[c] = nv; didChange = true; }
+              if (lrVals[c] !== nv) {
+                lrVals[c] = nv;
+                didChange = true;
+                if (isPub) {
+                  const baseVal = pubBase && pubBase[c] != null ? String(pubBase[c]) : "";
+                  const had = Object.prototype.hasOwnProperty.call(pubEd, c);
+                  if (nv === baseVal) {
+                    if (had) delete pubEd[c];
+                  } else {
+                    pubEd[c] = nv;
+                  }
+                }
+              }
             }
             if (didChange) {
-              if (!virtual) dirtyLocal.add(ref);
+              if (isPub) {
+                pendingPubEdits.set(lr.pubIndex, pubEd);
+                dirtyPub.add(ref);
+              } else if (!virtual) {
+                dirtyLocal.add(ref);
+              }
               updated++;
               if (crossCols) {
                 for (let i = 0; i < crossCols.length; i++) {
@@ -1308,6 +1337,30 @@
             for (let j = s; j < Math.min(entries.length, s + chunk); j++) {
               const [ref, ed] = entries[j];
               if (Object.keys(ed).length) st.put({ k: ref, cols: ed }); else st.delete(ref);
+            }
+            await txDone(tx);
+            await new Promise((res) => setTimeout(res, 0));
+          }
+        }
+      }
+
+      // ---- persist published added-row local overrides (pubEdits) ----
+      if (pendingPubEdits.size) {
+        for (const [pubIndex, ed] of pendingPubEdits.entries()) {
+          if (ed && Object.keys(ed).length) this.pubEdits.set(pubIndex, ed);
+          else this.pubEdits.delete(pubIndex);
+        }
+        if (this.db) {
+          const chunk = 1500;
+          const entries = Array.from(pendingPubEdits.entries());
+          for (let s = 0; s < entries.length; s += chunk) {
+            const tx = this.db.transaction(STORE_EDITS, "readwrite");
+            const st = tx.objectStore(STORE_EDITS);
+            for (let j = s; j < Math.min(entries.length, s + chunk); j++) {
+              const [pubIndex, ed] = entries[j];
+              const key = "pub:" + pubIndex;
+              if (ed && Object.keys(ed).length) st.put({ k: key, cols: ed });
+              else st.delete(key);
             }
             await txDone(tx);
             await new Promise((res) => setTimeout(res, 0));
@@ -1364,6 +1417,7 @@
           for (const ref of touchedEdits.keys()) F.recalcRow(this, ref);
         }
         for (const ref of dirtyLocal) F.recalcRow(this, ref);
+        for (const ref of dirtyPub) F.recalcRow(this, ref);
         if (newRows.length) {
           F.recalcLocalRange(this, this.nBase + startLocalLen, this.nBase + this.local.length);
         }
