@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=40" />
+  <link rel="stylesheet" href="css/style.css?v=41" />
 </head>
 <body>
   <header class="topbar">
@@ -137,6 +137,13 @@
               <select id="dsdvYear" class="input input-sm" aria-label="DS / DV pivot year"></select>
             </label>
             <button type="button" class="btn btn-sm" id="dsdvExportBtn">⇩ Export Pivot CSV</button>
+          </div>
+          <div class="dash-pivot-filters" id="dsdvColFilterBar">
+            <span class="dash-pivot-filter-title">Column Labels filter</span>
+            <div class="ms" id="dsdvFMonth"></div>
+            <div class="ms" id="dsdvFStatus"></div>
+            <button class="btn btn-sm btn-ghost" id="dsdvColFilterClear" type="button" title="Clear Column Labels filter">Clear</button>
+            <span class="muted dash-pivot-filter-hint">Pick Month (Column R) aur status (Column P: DS / DV) ki values se pivot ke columns bante hain — yahan se columns filter/adjust karein.</span>
           </div>
           <div class="table-wrap dash-pivot-wrap">
             <table class="dash-pivot-table" id="dsdvPivotTable" aria-label="DS / DV DATA pivot table"></table>
@@ -504,7 +511,7 @@
             <li><strong>Update Data</strong> file ke records ko selectable match column (default CN) se existing rows me match kar ke bulk update karta hai — sirf matching rows update hoti hain, unmatched rows skip ho jati hain aur koi nayi row add nahi hoti (naye records ke liye alag <strong>Import Data</strong> use karein).</li>
             <li><strong>Remove Duplicates (by column)</strong> — Table toolbar me <strong>⧉ Remove Duplicates</strong> button. Kisi bhi column (default CN) ko choose karein, scope <strong>Poora table</strong> ya <strong>Current filtered result</strong> select karein, aur optional <strong>(blank) values</strong> ko bhi duplicate samjhein. Har value ki <strong>pehli row</strong> rehti hai (trim + case-insensitive match), baqi duplicate rows local delete hoti hain; preview me top duplicate groups, delete hone wali rows aur protected published rows ki ginti dikhti hai. Published rows kabhi delete nahi hoti (added rows edit ho sakti hain). Ye delete <strong>Reset local changes</strong> se reversible hai jab tak publish na karein; publish ke baad permanent shared delete ban jati hai.</li>
             <li><strong>Bulk Remove Rows</strong> — Table toolbar me <strong>🗑 Bulk Remove</strong> button. Teen modes: <strong>Pasted list</strong> (CN ya kisi bhi column ki values paste karein — har line, comma ya space se separated; matching trim + case-insensitive, CN ka trailing comma ignore), <strong>Current filtered result</strong> (table ke active filters ki saari rows), ya <strong>Poora table</strong>. Preview me matching/deletable rows, protected published rows (skip) aur unmatched values ki tafseel dikhti hai; confirmation checkbox tick karne ke baad hi Remove button chalta hai. Deletes local hain — <strong>Reset local changes</strong> se reversible jab tak publish na karein; publish ke baad shared permanent delete ban jati hai.</li>
-            <li><strong>DS / DV DATA pivot</strong> — status (Column P) <code>DS</code> aur <code>DV</code> wali rows tamam normal tables / views (main table, Dashboard, Last Activity, Logistics COD, drill-downs, exports) me show nahi hoti; un ke liye alag <strong>DS / DV</strong> tab hai jo <strong>INPROCESS COD DATA</strong> jaisa Excel-style pivot table dikhata hai: <code>Count of cn</code>, Row Labels = Column BB main station, Column R Pick Month (Jan..Dec), DS / DV status columns aur Grand Total — saara DS/DV data ek hi pivot table me. Year selector aur station search available hai; kisi bhi number, station ya Grand Total par click karne par us ke underlying rows drill-down modal me khulte hain (CSV download ke sath). Export Pivot CSV button bhi hai. Data base me rows safe rehti hain aur normal status filter options me DS/DV nahi aate.</li>
+            <li><strong>DS / DV DATA pivot</strong> — status (Column P) <code>DS</code> aur <code>DV</code> wali rows tamam normal tables / views (main table, Dashboard, Last Activity, Logistics COD, drill-downs, exports) me show nahi hoti; un ke liye alag <strong>DS / DV</strong> tab hai jo <strong>INPROCESS COD DATA</strong> jaisa Excel-style pivot table dikhata hai: <code>Count of cn</code>, Row Labels = Column BB main station, Column Labels = <strong>dynamic</strong> — sirf wohi Pick Month (Column R) aur DS / DV status (Column P) values columns bante hain jo current year/data me maujood hain (months chronological), plus <strong>Column Labels filter</strong> (Pick Month + Status multi-select + Clear) jis se columns aur totals adjust hote hain; Grand Total — saara DS/DV data ek hi pivot table me. Year selector aur station search available hai; kisi bhi number, station ya Grand Total par click karne par us ke underlying rows drill-down modal me khulte hain (CSV download ke sath). Export Pivot CSV button bhi hai. Data base me rows safe rehti hain aur normal status filter options me DS/DV nahi aate.</li>
             <li><strong>Sheet 3 live lookup</strong> — <strong>Sheet 3</strong> tab me workbook ki lookup sheet Sheet3 (8,674 rows × 30 columns) live edit ho sakti hai. Kisi bhi cell/row ko edit karke Save &amp; Recalculate karne par lookup maps foran rebuild hote hain aur <code>all</code> sheet ke formulas — AD (Sheet3!AH), AI (Sheet3!M:N), AN (Sheet3!AA:AC), BB (Sheet3!E:F) — poore data par live recalculate ho jate hain. Changes isi browser me save rehte hain aur Reset Sheet3 edits se original values wapis aa jati hain.</li>
             <li><strong>Export</strong> - CSV (full / filtered), Excel (filtered / up to 30,000 rows), JSON backup. Bari files native <strong>Save As</strong> dialog ke zariye stream ho kar disk par save hoti hain; picker support na hone par normal download fallback chalta hai.</li>
             <li><strong>Live Excel formulas</strong> — tamam 30 formula columns (<code>C, D, E, R, S, T, U, AB, AC, AD, AE, AF, AG, AH, AI, AJ, AK, AL, AN, AO, AP, AT, BB, BC, BD, BE, BF, BH, BP, BQ</code>) har base row aur har local row par live calculate hoti hain — koi formula cell blank ya Excel error (<code>#N/A</code>, <code>#VALUE!</code> waghera) nahi dikhati; value na hone par formula ka clean fallback (<code>-</code>, aur l.a rang ke liye <code>No Activity</code>) aata hai. Formula cells header/modal me <span class="f-fx">ƒ</span> se mark hote hain aur edit modal me locked (read-only) rehte hain. Inputs (Pick Date, status, TYPE, C. CITY, Booking/Last Activity, amounts, etc.) edit karne par formulas foran recalculate hote hain. Formula date parser <code>YYYY-MM-DD</code>, <code>D-MMM-YYYY</code> aur slash dates <code>M/D/YYYY</code> / <code>M/D/YYYY H:mm</code> (default US format, jaise <code>12/29/2026 18:41</code>, <code>12/15/2026</code>; invalid reading par auto <code>D/M/YYYY</code> fallback) accept karta hai. Agar kabhi formula ya date result set karna ho to toolbar me <strong>🛠 Fix Dates &amp; Formulas</strong> button dabayein — wahan se slash date format (US <code>M/D/YYYY</code> ya EU <code>D/M/YYYY</code>) choose kar ke <strong>Apply &amp; Recalculate</strong> karne par tamam 30 formula columns foran dobara calculate ho jate hain (setting isi browser me save hoti hai, base data edit nahi hota). <span id="helpFormulaStatus" class="muted">loading…</span></li>
@@ -1320,14 +1327,14 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=40"></script>
-  <script src="js/formulas.js?v=40"></script>
-  <script src="js/last_activity.js?v=40"></script>
-  <script src="js/logistics_cod.js?v=40"></script>
-  <script src="js/multiselect.js?v=40"></script>
-  <script src="js/publish.js?v=40"></script>
-  <script src="js/app.js?v=40"></script>
-  <script src="js/dashboard.js?v=40"></script>
-  <script src="js/leopards_fetch.js?v=40"></script>
+  <script src="js/engine.js?v=41"></script>
+  <script src="js/formulas.js?v=41"></script>
+  <script src="js/last_activity.js?v=41"></script>
+  <script src="js/logistics_cod.js?v=41"></script>
+  <script src="js/multiselect.js?v=41"></script>
+  <script src="js/publish.js?v=41"></script>
+  <script src="js/app.js?v=41"></script>
+  <script src="js/dashboard.js?v=41"></script>
+  <script src="js/leopards_fetch.js?v=41"></script>
 </body>
 </html>
