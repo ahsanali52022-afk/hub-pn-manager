@@ -97,14 +97,17 @@
   };
   const dsdvState = {
     search: "",
-    status: "ALL", // ALL | DS | DV
-    sort: null,
-    page: 1,
-    pageSize: 50,
-    refs: [],
-    counts: { DS: 0, DV: 0, total: 0 },
+    year: "",
+    pivot: null,
     busy: false,
   };
+  const DSDV_STATUSES = ["DS", "DV"];
+  const DSDV_MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const DSDV_MONTH_IDX = (() => {
+    const m = {};
+    for (let i = 0; i < DSDV_MONTH_NAMES.length; i++) m[DSDV_MONTH_NAMES[i].toLowerCase()] = i;
+    return m;
+  })();
 
   function normVals(v) {
     if (Array.isArray(v)) {
@@ -539,195 +542,295 @@
     renderChips();
     renderFooterMeta();
     updateColFilterClearBtn();
-    if (isDsdvActive()) refreshDsdv({ resetPage: false });
   }
 
   /* ============================================================
-   * DS / DV separate table
-   * Shows only rows whose status (Column P) is DS or DV. These rows
-   * remain excluded from the main table and all reports/exports.
+   * DS / DV DATA pivot
+   * Excel-style pivot over DS / DV rows only (Column P):
+   * Count of cn, Row Labels = Column BB main station, Column R
+   * Pick Month (Jan..Dec of selected year), DS / DV status columns,
+   * Grand Total. Click any value for drill-down rows. These rows
+   * remain excluded from the main table and normal reports.
    * ============================================================ */
   function isDsdvActive() {
     const v = document.getElementById("view-dsdv");
     return !!(v && v.classList.contains("active"));
   }
 
-  function dsdvFilterParams() {
-    const quick = [];
-    const c = IDX.status;
-    if (c !== undefined && c >= 0 && (dsdvState.status === "DS" || dsdvState.status === "DV")) {
-      quick.push({ c, values: [dsdvState.status] });
+  function dsdvCol(letter) {
+    for (let i = 0; i < engine.cols.length; i++) {
+      if ((engine.cols[i].x || colLetter(i)) === letter) return i;
     }
-    return { search: dsdvState.search, quick, sort: dsdvState.sort, statusMode: "only" };
+    return -1;
+  }
+
+  function buildDsdvPivot() {
+    const counts = engine.hiddenStatusCounts ? engine.hiddenStatusCounts() : { DS: 0, DV: 0, total: 0 };
+    const cStatus = dsdvCol("P"), cCn = dsdvCol("B"), cMonth = dsdvCol("R"), cYear = dsdvCol("S"), cHub = dsdvCol("BB");
+    const byYear = {};
+    if (cStatus >= 0 && cCn >= 0 && cMonth >= 0 && cYear >= 0 && cHub >= 0) {
+      const refs = engine.filterSorted({ statusMode: "only" });
+      for (let k = 0; k < refs.length; k++) {
+        const ref = refs[k];
+        const st = String(engine.getValue(ref, cStatus) || "").trim().toUpperCase();
+        if (st !== "DS" && st !== "DV") continue;
+        if (String(engine.getValue(ref, cCn) || "").trim() === "") continue;
+        const yRaw = String(engine.getValue(ref, cYear) || "").trim();
+        const year = yRaw === "" ? "(blank)" : yRaw;
+        const hRaw = String(engine.getValue(ref, cHub) || "").trim();
+        const hubLabel = hRaw === "" ? "(blank)" : hRaw;
+        const monthRaw = String(engine.getValue(ref, cMonth) || "").trim();
+        let p = byYear[year];
+        if (!p) {
+          p = {
+            year,
+            months: DSDV_MONTH_NAMES.map((m) => m + "-" + year),
+            hubs: new Map(),
+            totals: { months: new Array(DSDV_MONTH_NAMES.length).fill(0), statuses: [0, 0], total: 0 },
+          };
+          byYear[year] = p;
+        }
+        let h = p.hubs.get(hubLabel);
+        if (!h) {
+          h = {
+            label: hubLabel,
+            total: 0,
+            months: new Array(DSDV_MONTH_NAMES.length).fill(0),
+            statuses: [0, 0],
+          };
+          p.hubs.set(hubLabel, h);
+        }
+        const si = st === "DS" ? 0 : 1;
+        h.total++;
+        h.statuses[si]++;
+        p.totals.total++;
+        p.totals.statuses[si]++;
+        const mi = DSDV_MONTH_IDX[monthRaw.slice(0, 3).toLowerCase()];
+        if (mi !== undefined && monthRaw.slice(3).toLowerCase() === "-" + year.toLowerCase()) {
+          h.months[mi]++;
+          p.totals.months[mi]++;
+        }
+      }
+    }
+    const years = Object.keys(byYear).sort((a, b) => {
+      const na = Number(a), nb = Number(b);
+      if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return nb - na;
+      return b.localeCompare(a);
+    });
+    const pivots = {};
+    for (let i = 0; i < years.length; i++) {
+      const raw = byYear[years[i]];
+      const hubs = Array.from(raw.hubs.values()).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
+      pivots[years[i]] = {
+        year: raw.year,
+        months: raw.months,
+        statuses: DSDV_STATUSES.slice(),
+        hubs,
+        totals: raw.totals,
+      };
+    }
+    let year = dsdvState.year;
+    if (!year || !pivots[year]) year = pivots["2026"] ? "2026" : (years[0] || "2026");
+    dsdvState.year = year;
+    return { years, pivots, counts };
+  }
+
+  function dsdvFilteredPivot(p) {
+    if (!p) {
+      return {
+        hubs: [],
+        totals: { months: new Array(DSDV_MONTH_NAMES.length).fill(0), statuses: [0, 0], total: 0 },
+        filtered: false,
+      };
+    }
+    const tokens = dsdvState.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return { hubs: p.hubs, totals: p.totals, filtered: false };
+    const hubs = p.hubs.filter((h) => {
+      const l = h.label.toLowerCase();
+      for (let i = 0; i < tokens.length; i++) if (l.indexOf(tokens[i]) === -1) return false;
+      return true;
+    });
+    const totals = { months: new Array(p.months.length).fill(0), statuses: [0, 0], total: 0 };
+    for (let k = 0; k < hubs.length; k++) {
+      const h = hubs[k];
+      totals.total += h.total;
+      for (let i = 0; i < h.months.length; i++) totals.months[i] += h.months[i];
+      for (let i = 0; i < h.statuses.length; i++) totals.statuses[i] += h.statuses[i];
+    }
+    return { hubs, totals, filtered: true };
   }
 
   function refreshDsdv(opts) {
     opts = opts || {};
     if (!engine.cols.length) return;
-    if (opts.resetPage) dsdvState.page = 1;
-    dsdvState.counts = engine.hiddenStatusCounts ? engine.hiddenStatusCounts() : dsdvState.counts;
-    const refs = engine.filterSorted(dsdvFilterParams());
-    if (!refs.length) dsdvState.page = 1;
-    dsdvState.refs = refs;
-    renderDsdvHead();
-    renderDsdvBody();
-    const ca = $("dsdvCountAll"), cd = $("dsdvCountDS"), cv = $("dsdvCountDV");
-    if (ca) ca.textContent = fmtInt(dsdvState.counts.total);
-    if (cd) cd.textContent = fmtInt(dsdvState.counts.DS);
-    if (cv) cv.textContent = fmtInt(dsdvState.counts.DV);
-    const btns = document.querySelectorAll("#dsdvStatusBtns [data-dsdv-status]");
-    for (let i = 0; i < btns.length; i++) {
-      const on = btns[i].dataset.dsdvStatus === dsdvState.status;
-      btns[i].classList.toggle("btn-primary", on);
+    dsdvState.pivot = buildDsdvPivot();
+    const sel = $("dsdvYear");
+    if (sel) {
+      sel.innerHTML = dsdvState.pivot.years.map((y) => `<option value="${escAttr(y)}">${esc(y)}</option>`).join("");
+      sel.value = dsdvState.year;
     }
+    renderDsdvPivot();
   }
 
-  function renderDsdvHead() {
-    const cols = state.visibleCols;
-    if (!cols.length) return;
-    const cg = $("dsdvColgroup");
-    if (cg) {
-      let cgHtml = `<col style="width:${ACTION_W}px" />`;
-      for (let i = 0; i < cols.length; i++) cgHtml += `<col style="width:${colWidth(cols[i])}px" />`;
-      cg.innerHTML = cgHtml;
+  function renderDsdvPivot() {
+    const host = $("dsdvPivotTable");
+    if (!host) return;
+    const P = dsdvState.pivot;
+    const p = P && P.pivots ? P.pivots[dsdvState.year] : null;
+    const note = $("dsdvPivotNote");
+    const badge = $("dsdvPivotBadge");
+    if (!p) {
+      host.innerHTML = `<tbody><tr><td class="pivot-empty muted">Koi DS / DV row nahi mili.</td></tr></tbody>`;
+      if (note) note.textContent = "DS / DV DATA — koi row nahi";
+      if (badge) badge.textContent = "0 DS/DV CNs";
+      return;
     }
-    let h1 = `<tr><th class="actions-th" style="width:${ACTION_W}px" title="Row actions">Actions</th>`;
-    for (let i = 0; i < cols.length; i++) {
-      const c = cols[i];
-      const col = engine.cols[c];
-      const sticky = i === 0;
-      const sorted = dsdvState.sort && dsdvState.sort.c === c;
-      const cls = [];
-      if (col.numeric) cls.push("num");
-      if (sticky) cls.push("sticky-col");
-      if (sorted) cls.push("sorted");
-      const style = sticky ? ` style="left:${ACTION_W}px"` : "";
-      const ind = sorted ? (dsdvState.sort.dir === "asc" ? "▲" : "▼") : "";
-      const isFx = engine.isFormulaCol ? engine.isFormulaCol(c) : false;
-      const tip = `${col.header || "(blank)"} — column ${colX(c)}${isFx ? " · live formula" : ""} · click to sort`;
-      h1 += `<th class="${cls.join(" ")}" data-col="${c}"${style} title="${escAttr(tip)}">` +
-        `<div class="th-inner"><span class="th-text">${esc(col.header || "(blank)")}</span>` +
-        `<span class="th-col">${esc(colX(c))}</span>` +
-        (isFx ? `<span class="th-fx" title="Live formula column">ƒ</span>` : "") +
-        (ind ? `<span class="sort-ind">${ind}</span>` : "") +
-        `</div></th>`;
-    }
-    h1 += "</tr>";
-    $("dsdvThead").innerHTML = h1;
-  }
-
-  function renderDsdvBody() {
-    const cols = state.visibleCols;
-    const nCols = engine.cols.length;
-    const refs = dsdvState.refs;
-    const total = refs.length;
-    const size = dsdvState.pageSize;
-    const pages = Math.max(1, Math.ceil(total / size));
-    if (dsdvState.page > pages) dsdvState.page = pages;
-    if (dsdvState.page < 1) dsdvState.page = 1;
-    const start = total ? (dsdvState.page - 1) * size : 0;
-    const end = Math.min(total, start + size);
-    const tbody = $("dsdvTbody");
-    if (!cols.length) {
-      tbody.innerHTML = "";
-    } else if (!total) {
-      tbody.innerHTML = `<tr class="empty-row"><td colspan="${cols.length + 1}">Koi DS / DV row match nahi hui — search ya status filter change karein.</td></tr>`;
+    const f = dsdvFilteredPivot(p);
+    const months = p.months;
+    const statusLabels = p.statuses;
+    const nCols = 1 + months.length + statusLabels.length + 1;
+    let html = `<thead>` +
+      `<tr class="pivot-group-row">` +
+        `<th class="pivot-left pivot-count">Count of cn</th>` +
+        `<th class="pivot-group" colspan="${months.length}">Column Labels</th>` +
+        `<th class="pivot-group" colspan="${statusLabels.length}">Column Labels</th>` +
+        `<th class="pivot-group pivot-gt-head"></th>` +
+      `</tr>` +
+      `<tr class="pivot-col-row">` +
+        `<th class="pivot-left">Row Labels</th>` +
+        months.map((m) => `<th>${esc(m)}</th>`).join("") +
+        statusLabels.map((m) => `<th>${esc(m)}</th>`).join("") +
+        `<th class="pivot-gt-head">Grand Total</th>` +
+      `</tr>` +
+    `</thead><tbody>`;
+    if (!f.hubs.length) {
+      html += `<tr><td class="pivot-empty muted" colspan="${nCols}">` +
+        (f.filtered ? "Koi DS / DV station match nahi hua — station search clear karein." : "Is year me koi DS / DV row nahi hai.") +
+        `</td></tr>`;
     } else {
-      const vals = new Array(nCols);
-      const parts = [];
-      for (let i = start; i < end; i++) {
-        const ref = refs[i];
-        const isLocal = ref >= engine.nBase;
-        const isPub = isLocal && engine.isPublishedLocal(ref);
-        const isEdited = !isLocal && engine.edits.has(ref);
-        readRowValues(ref, vals);
-        const rowCls = isPub ? "row-published" : isLocal ? "row-local" : isEdited ? "row-edited" : "";
-        parts.push(`<tr data-ref="${ref}" class="${rowCls}">`);
-        if (isPub) {
-          parts.push(`<td class="actions-td"><div class="row-actions">` +
-            `<button type="button" class="icon-btn primary" data-act="edit" data-ref="${ref}" title="Edit published row (local save + Publish)">Edit</button>` +
-            `<span class="row-lock" title="Published (shared) row — delete nahi ho sakti">🔒</span>` +
-            `</div></td>`);
-        } else {
-          parts.push(`<td class="actions-td"><div class="row-actions">` +
-            `<button type="button" class="icon-btn primary" data-act="edit" data-ref="${ref}" title="Edit row">Edit</button>` +
-            `<button type="button" class="icon-btn danger" data-act="del" data-ref="${ref}" title="Delete row">Del</button>` +
-            `</div></td>`);
-        }
-        for (let k = 0; k < cols.length; k++) {
-          const c = cols[k];
-          const col = engine.cols[c];
-          const v = vals[c];
-          const sticky = k === 0;
-          const cls = [];
-          if (sticky) cls.push("sticky-col");
-          if (col.numeric) cls.push("num");
-          let content;
-          if (c === 15 && v) {
-            const safe = /^[A-Za-z0-9_-]{1,8}$/.test(v) ? ` st-${v.toUpperCase()}` : "";
-            content = `<span class="cell-badge${safe}">${esc(v)}</span>`;
-          } else if (v === "") {
-            cls.push("empty-val");
-            content = "";
-          } else {
-            content = esc(v);
-          }
-          const style = sticky ? ` style="left:${ACTION_W}px"` : "";
-          parts.push(`<td class="${cls.join(" ")}"${style} title="${escAttr(v)}">${content}</td>`);
-        }
-        parts.push("</tr>");
+      const pcell = (n, attrs, extraCls) => {
+        const cls = "num" + (extraCls ? " " + extraCls : "");
+        if (!n) return `<td class="${cls}"></td>`;
+        return `<td class="${cls} pivot-click" data-dsdv-cell="1"${attrs} title="Click to view ${escAttr(String(n))} rows">${esc(String(n))}</td>`;
+      };
+      for (let k = 0; k < f.hubs.length; k++) {
+        const h = f.hubs[k];
+        const hubAttr = ` data-pv-hub="${escAttr(h.label)}"`;
+        html += `<tr>` +
+          `<th scope="row" class="pivot-left pivot-click" data-dsdv-cell="1"${hubAttr} title="Click to view all rows of ${escAttr(h.label)}">${esc(h.label)}</th>` +
+          h.months.map((n, i) => pcell(n, `${hubAttr} data-pv-month="${escAttr(months[i])}"`, "")).join("") +
+          h.statuses.map((n, i) => pcell(n, `${hubAttr} data-pv-status="${escAttr(p.statuses[i])}"`, "")).join("") +
+          pcell(h.total, hubAttr, "pivot-gt") +
+        `</tr>`;
       }
-      tbody.innerHTML = parts.join("");
+      const t = f.totals;
+      html += `<tr class="pivot-total-row">` +
+        `<th scope="row" class="pivot-left pivot-click" data-dsdv-cell="1" title="Click to view all DS / DV rows">Grand Total</th>` +
+        t.months.map((n, i) => pcell(n, ` data-pv-month="${escAttr(months[i])}"`, "")).join("") +
+        t.statuses.map((n, i) => pcell(n, ` data-pv-status="${escAttr(p.statuses[i])}"`, "")).join("") +
+        pcell(t.total, "", "pivot-gt") +
+      `</tr>`;
     }
-    let info;
-    if (!total) {
-      info = dsdvState.counts.total ? "No matching DS / DV rows" : "Koi DS / DV row nahi";
-    } else {
-      info = `Showing ${fmtInt(start + 1)}–${fmtInt(end)} of ${fmtInt(total)} DS / DV rows` +
-        (dsdvState.status !== "ALL" ? ` · status ${dsdvState.status}` : "") +
-        ` · Page ${fmtInt(dsdvState.page)} of ${fmtInt(pages)}`;
+    html += `</tbody>`;
+    host.innerHTML = html;
+
+    const counts = P.counts || { DS: 0, DV: 0, total: 0 };
+    if (note) {
+      note.textContent = `Count of cn · Row Labels = Column BB main station · months = Column R Pick Month · ` +
+        `statuses = Column P (DS, DV) · Year ${p.year}` +
+        (f.filtered ? ` · station search matched ${fmtInt(f.hubs.length)} of ${fmtInt(p.hubs.length)} stations` : "") +
+        ` · ${fmtInt(f.totals.total)} rows this year (DS ${fmtInt(f.totals.statuses[0])}, DV ${fmtInt(f.totals.statuses[1])}) · ` +
+        `saare DS / DV (all years): ${fmtInt(counts.total)} CNs (DS ${fmtInt(counts.DS)}, DV ${fmtInt(counts.DV)}) · ` +
+        `kisi bhi value par click karein us ke rows dekhne ke liye`;
     }
-    $("dsdvTableInfo").textContent = info;
-    $("dsdvPageNum").textContent = `${fmtInt(dsdvState.page)} / ${fmtInt(pages)}`;
-    const jump = $("dsdvPageJump");
-    jump.max = String(pages);
-    if (document.activeElement !== jump) jump.value = String(dsdvState.page);
-    $("dsdvFirstPage").disabled = $("dsdvPrevPage").disabled = dsdvState.page <= 1;
-    $("dsdvNextPage").disabled = $("dsdvLastPage").disabled = dsdvState.page >= pages;
+    if (badge) {
+      badge.textContent = `${fmtInt(f.totals.total)} DS/DV CNs · ${p.year}` +
+        (f.filtered ? ` · ${fmtInt(f.hubs.length)}/${fmtInt(p.hubs.length)} stations` : "");
+    }
   }
 
-  function goDsdvPage(p) {
-    const total = dsdvState.refs.length;
-    const pages = Math.max(1, Math.ceil(total / dsdvState.pageSize));
-    p = Math.max(1, Math.min(pages, Number(p) || 1));
-    dsdvState.page = p;
-    renderDsdvBody();
-    const wrap = $("dsdvTableWrap");
-    if (wrap) wrap.scrollTop = 0;
+  function dsdvPivotCellRefs(opts) {
+    const cStatus = dsdvCol("P"), cCn = dsdvCol("B"), cMonth = dsdvCol("R"), cYear = dsdvCol("S"), cHub = dsdvCol("BB");
+    const out = [];
+    if (cStatus < 0 || cCn < 0 || cMonth < 0 || cYear < 0 || cHub < 0) return out;
+    const year = String(opts.year);
+    const hubWanted = opts.hub ? String(opts.hub) : "";
+    const monthWanted = opts.month ? String(opts.month) : "";
+    const hasStatus = opts.status != null;
+    const statusWanted = hasStatus ? String(opts.status).trim().toUpperCase() : null;
+    const allowedHubs = Array.isArray(opts.allowedHubs) ? new Set(opts.allowedHubs.map(String)) : null;
+    const refs = engine.filterSorted({ statusMode: "only" });
+    for (let k = 0; k < refs.length; k++) {
+      const ref = refs[k];
+      const st = String(engine.getValue(ref, cStatus) || "").trim().toUpperCase();
+      if (st !== "DS" && st !== "DV") continue;
+      if (hasStatus && st !== statusWanted) continue;
+      if (String(engine.getValue(ref, cCn) || "").trim() === "") continue;
+      const yRaw = String(engine.getValue(ref, cYear) || "").trim();
+      const yLabel = yRaw === "" ? "(blank)" : yRaw;
+      if (yLabel !== year) continue;
+      const hRaw = String(engine.getValue(ref, cHub) || "").trim();
+      const hLabel = hRaw === "" ? "(blank)" : hRaw;
+      if (hubWanted) {
+        if (hLabel !== hubWanted) continue;
+      } else if (allowedHubs && !allowedHubs.has(hLabel)) {
+        continue;
+      }
+      if (monthWanted && String(engine.getValue(ref, cMonth) || "").trim() !== monthWanted) continue;
+      out.push(ref);
+    }
+    return out;
   }
 
-  async function exportDsdvCsv() {
+  function openDsdvPivotDrill(cell) {
+    const P = dsdvState.pivot;
+    const p = P && P.pivots ? P.pivots[dsdvState.year] : null;
+    if (!p || !window.HubDashboard || !window.HubDashboard.openRowsDrill) return;
+    const hub = cell.getAttribute("data-pv-hub") || "";
+    const month = cell.getAttribute("data-pv-month") || "";
+    const hasStatus = cell.hasAttribute("data-pv-status");
+    const status = hasStatus ? cell.getAttribute("data-pv-status") : null;
+    const f = dsdvFilteredPivot(p);
+    const hasSearch = !!dsdvState.search.trim();
+    const allowedHubs = hasSearch ? f.hubs.map((h) => h.label) : null;
+    const refs = dsdvPivotCellRefs({ year: p.year, hub, month, status, allowedHubs });
+    const statusLabel = hasStatus ? status : "";
+    const totalLabel = hasSearch ? `Filtered stations (${fmtInt(f.hubs.length)})` : "All stations";
+    const label = !hub && !month && !hasStatus
+      ? `${totalLabel} · Grand Total`
+      : [hub || totalLabel, month, statusLabel].filter(Boolean).join(" · ");
+    const descParts = [];
+    if (hub) descParts.push(`Station: ${hub}`);
+    else if (hasSearch) descParts.push(`Stations: ${fmtInt(f.hubs.length)} search-matched`);
+    if (month) descParts.push(`Pick Month: ${month}`);
+    if (hasStatus) descParts.push(`Status: ${statusLabel}`);
+    if (!hub && !month && !hasStatus) descParts.push("All DS / DV rows");
+    const desc = descParts.join(" · ") + ` · Year ${p.year}`;
+    window.HubDashboard.openRowsDrill({
+      refs,
+      title: label,
+      desc,
+      modalTitle: "DS / DV DATA — " + label,
+      sub: `Count of cn · ${desc} · Column BB main station / R Pick Month / P status (DS / DV)`,
+    });
+  }
+
+  function exportDsdvCsv() {
     if (dsdvState.busy) return;
-    if (!dsdvState.refs.length) { toast("DS / DV table me koi row nahi hai."); return; }
-    dsdvState.busy = true;
-    const btn = $("dsdvExportBtn");
-    if (btn) btn.disabled = true;
-    try {
-      const refs = dsdvState.refs.slice();
-      const label = dsdvState.status === "ALL" ? "DS-DV" : dsdvState.status;
-      const filename = `${label}-${dateStamp()}.csv`;
-      const target = await openExportSink({ mode: "blob" }, EXPORT_MIME.csv);
-      await exportCsv(refs, target.sink);
-      const saved = await target.sink.finish();
-      downloadBlob(saved.blob, filename);
-      toast(`DS / DV CSV download ho gayi ✓ (${fmtInt(refs.length)} rows)`);
-    } catch (err) {
-      console.error(err);
-      toast("DS / DV export fail: " + (err && err.message ? err.message : String(err)));
-    } finally {
-      dsdvState.busy = false;
-      if (btn) btn.disabled = false;
+    const P = dsdvState.pivot;
+    const p = P && P.pivots ? P.pivots[dsdvState.year] : null;
+    if (!p) { toast("DS / DV pivot me koi row nahi hai."); return; }
+    const f = dsdvFilteredPivot(p);
+    const rows = [["Row Labels"].concat(p.months, p.statuses, ["Grand Total"])];
+    for (let k = 0; k < f.hubs.length; k++) {
+      const h = f.hubs[k];
+      rows.push([h.label].concat(h.months, h.statuses, [h.total]));
     }
+    const t = f.totals;
+    rows.push(["Grand Total"].concat(t.months, t.statuses, [t.total]));
+    let csv = "\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+    downloadBlob(new Blob([csv], { type: EXPORT_MIME.csv }), `DS-DV-pivot-${p.year}-${dateStamp()}.csv`);
+    toast(`DS / DV pivot CSV download ho gayi ✓ (${fmtInt(f.hubs.length)} stations)`);
   }
 
   /* ============================================================
@@ -857,7 +960,6 @@
     closeModal($("columnsModal"));
     renderHead();
     renderBody();
-    if (isDsdvActive()) refreshDsdv({ resetPage: false });
     $("tableWrap").scrollLeft = 0;
     toast(`${state.visibleCols.length} columns shown`);
   }
@@ -2263,6 +2365,7 @@
 
   /* Refresh dashboard / last-activity pivots when their view is currently visible. */
   function refreshInsightViews() {
+    if (isDsdvActive()) refreshDsdv();
     const dashView = document.getElementById("view-dashboard");
     if (dashView && dashView.classList.contains("active") && window.HubDashboard) {
       window.HubDashboard.refresh();
@@ -3521,13 +3624,13 @@
       if (e.target && e.target.name === "dateFixOrder") renderDateFixSummary();
     });
 
-    /* DS / DV separate table */
+    /* DS / DV DATA pivot */
     let dsdvSearchTimer = null;
     const onDsdvSearch = () => {
       dsdvState.search = $("dsdvSearch").value;
       $("dsdvSearchClear").hidden = !dsdvState.search;
       clearTimeout(dsdvSearchTimer);
-      dsdvSearchTimer = setTimeout(() => refreshDsdv({ resetPage: true }), 220);
+      dsdvSearchTimer = setTimeout(() => renderDsdvPivot(), 160);
     };
     $("dsdvSearch").addEventListener("input", onDsdvSearch);
     $("dsdvSearch").addEventListener("search", onDsdvSearch);
@@ -3535,7 +3638,7 @@
       if (e.key === "Enter") {
         clearTimeout(dsdvSearchTimer);
         dsdvState.search = $("dsdvSearch").value;
-        refreshDsdv({ resetPage: true });
+        renderDsdvPivot();
       }
     });
     $("dsdvSearchClear").addEventListener("click", () => {
@@ -3543,52 +3646,18 @@
       dsdvState.search = "";
       $("dsdvSearch").value = "";
       $("dsdvSearchClear").hidden = true;
-      refreshDsdv({ resetPage: true });
+      renderDsdvPivot();
       $("dsdvSearch").focus();
     });
-    $("dsdvStatusBtns").addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-dsdv-status]");
-      if (!btn) return;
-      dsdvState.status = btn.dataset.dsdvStatus;
-      refreshDsdv({ resetPage: true });
+    $("dsdvYear").addEventListener("change", (e) => {
+      dsdvState.year = e.target.value;
+      renderDsdvPivot();
     });
     $("dsdvExportBtn").addEventListener("click", exportDsdvCsv);
-    $("dsdvThead").addEventListener("click", (e) => {
-      const th = e.target.closest("th[data-col]");
-      if (!th) return;
-      const c = Number(th.dataset.col);
-      if (dsdvState.sort && dsdvState.sort.c === c) {
-        dsdvState.sort = dsdvState.sort.dir === "asc" ? { c, dir: "desc" } : null;
-      } else {
-        dsdvState.sort = { c, dir: "asc" };
-      }
-      refreshDsdv({ resetPage: true });
+    $("dsdvPivotTable").addEventListener("click", (e) => {
+      const cell = e.target.closest("#dsdvPivotTable [data-dsdv-cell]");
+      if (cell) openDsdvPivotDrill(cell);
     });
-    $("dsdvTbody").addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-act]");
-      if (btn) {
-        const ref = Number(btn.dataset.ref);
-        if (btn.dataset.act === "edit") openRowModal(ref);
-        else if (btn.dataset.act === "del") handleDeleteRow(ref);
-        return;
-      }
-      if (e.target.closest("td.actions-td")) return;
-      const tr = e.target.closest("tr[data-ref]");
-      if (!tr) return;
-      const ref = Number(tr.dataset.ref);
-      if (!Number.isNaN(ref)) openRowModal(ref);
-    });
-    $("dsdvPageSize").addEventListener("change", (e) => {
-      dsdvState.pageSize = Number(e.target.value) || 50;
-      dsdvState.page = 1;
-      renderDsdvBody();
-      $("dsdvTableWrap").scrollTop = 0;
-    });
-    $("dsdvFirstPage").addEventListener("click", () => goDsdvPage(1));
-    $("dsdvPrevPage").addEventListener("click", () => goDsdvPage(dsdvState.page - 1));
-    $("dsdvNextPage").addEventListener("click", () => goDsdvPage(dsdvState.page + 1));
-    $("dsdvLastPage").addEventListener("click", () => goDsdvPage(Math.max(1, Math.ceil(dsdvState.refs.length / dsdvState.pageSize))));
-    $("dsdvPageJump").addEventListener("change", (e) => goDsdvPage(e.target.value));
 
     /* Sheet 3 live lookup table */
     let sheet3SearchTimer = null;
