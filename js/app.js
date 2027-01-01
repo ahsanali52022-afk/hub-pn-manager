@@ -2564,7 +2564,7 @@
       `<span class="pub-chip edit">${fmtInt(s.edited)} edited</span>` +
       `<span class="pub-chip del">${fmtInt(s.deleted)} deleted</span>` +
       `<span class="muted">${total
-        ? "Ye changes data/published.json me merge + commit honge. Publish ke baad aap ke personal changes clear ho jayenge; published added rows ke edits bhi publish ho jayenge (delete locked rehti hai)."
+        ? "Ye changes shared published overlay me merge + chunked commit honge. Publish ke baad aap ke personal changes clear ho jayenge; published added rows ke edits bhi publish ho jayenge (delete locked rehti hai)."
         : "Koi personal local change nahi hai — pehle kuch add / edit / delete karein."}</span>`;
   }
   function syncPublishGoBtn() {
@@ -4054,7 +4054,7 @@
     }
 
     $("loaderTitle").textContent = "Loading shared published data…";
-    $("loaderMsg").textContent = "Checking data/published.json…";
+    $("loaderMsg").textContent = "Checking published overlay (manifest + chunks)…";
     $("loaderBar").style.width = "47%";
     await tick();
     try {
