@@ -81,11 +81,8 @@
   async function gzipBytes(bytes) {
     if (typeof CompressionStream === "undefined" || typeof Response === "undefined") return null;
     try {
-      const cs = new CompressionStream("gzip");
-      const writer = cs.writable.getWriter();
-      await writer.write(bytes);
-      await writer.close();
-      const out = await new Response(cs.readable).arrayBuffer();
+      const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+      const out = await new Response(stream).arrayBuffer();
       return new Uint8Array(out);
     } catch (e) {
       return null;
