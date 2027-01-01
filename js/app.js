@@ -736,25 +736,51 @@
     if (!p) {
       return {
         hubs: [],
-        totals: { months: new Array(0).fill(0), statuses: new Array(0).fill(0), total: 0 },
+        months: [],
+        statuses: [],
+        totals: { months: [], statuses: [], total: 0 },
         filtered: false,
       };
     }
     const tokens = dsdvState.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (!tokens.length) return { hubs: p.hubs, totals: p.totals, filtered: false };
-    const hubs = p.hubs.filter((h) => {
-      const l = h.label.toLowerCase();
-      for (let i = 0; i < tokens.length; i++) if (l.indexOf(tokens[i]) === -1) return false;
-      return true;
-    });
-    const totals = { months: new Array(p.months.length).fill(0), statuses: new Array(p.statuses.length).fill(0), total: 0 };
+    const filtered = tokens.length > 0;
+    let hubs = p.hubs;
+    if (filtered) {
+      hubs = p.hubs.filter((h) => {
+        const l = h.label.toLowerCase();
+        for (let i = 0; i < tokens.length; i++) if (l.indexOf(tokens[i]) === -1) return false;
+        return true;
+      });
+    }
+    const rawMonths = new Array(p.months.length).fill(0);
+    const rawStatuses = new Array(p.statuses.length).fill(0);
+    let total = 0;
     for (let k = 0; k < hubs.length; k++) {
       const h = hubs[k];
-      totals.total += h.total;
-      for (let i = 0; i < h.months.length; i++) totals.months[i] += h.months[i];
-      for (let i = 0; i < h.statuses.length; i++) totals.statuses[i] += h.statuses[i];
+      total += h.total;
+      for (let i = 0; i < h.months.length; i++) rawMonths[i] += h.months[i];
+      for (let i = 0; i < h.statuses.length; i++) rawStatuses[i] += h.statuses[i];
     }
-    return { hubs, totals, filtered: true };
+    /* Dynamic Column Labels: show only columns that actually have rows in the
+     * current visible view (station search / filters / selected columns). */
+    const keepMonths = [];
+    const keepStatuses = [];
+    for (let i = 0; i < rawMonths.length; i++) if (rawMonths[i] > 0) keepMonths.push(i);
+    for (let i = 0; i < rawStatuses.length; i++) if (rawStatuses[i] > 0) keepStatuses.push(i);
+    const months = keepMonths.map((i) => p.months[i]);
+    const statuses = keepStatuses.map((i) => p.statuses[i]);
+    const mappedHubs = hubs.map((h) => ({
+      label: h.label,
+      total: h.total,
+      months: keepMonths.map((i) => h.months[i]),
+      statuses: keepStatuses.map((i) => h.statuses[i]),
+    }));
+    const totals = {
+      months: keepMonths.map((i) => rawMonths[i]),
+      statuses: keepStatuses.map((i) => rawStatuses[i]),
+      total,
+    };
+    return { hubs: mappedHubs, months, statuses, totals, filtered };
   }
 
   function refreshDsdv(opts) {
@@ -784,8 +810,8 @@
       return;
     }
     const f = dsdvFilteredPivot(p);
-    const months = p.months || [];
-    const statuses = p.statuses || [];
+    const months = f.months || [];
+    const statuses = f.statuses || [];
     const nCols = 1 + months.length + statuses.length + 1;
     let groups = `<th class="pivot-left pivot-count">Count of cn</th>`;
     if (months.length) groups += `<th class="pivot-group" colspan="${months.length}" title="Column Labels — Column R Pick Month">Column Labels</th>`;
@@ -940,7 +966,7 @@
     const p = P && P.pivots ? P.pivots[dsdvState.year] : null;
     if (!p) { toast("DS / DV pivot me koi row nahi hai."); return; }
     const f = dsdvFilteredPivot(p);
-    const rows = [["Row Labels"].concat(p.months, p.statuses, ["Grand Total"])];
+    const rows = [["Row Labels"].concat(f.months, f.statuses, ["Grand Total"])];
     for (let k = 0; k < f.hubs.length; k++) {
       const h = f.hubs[k];
       rows.push([h.label].concat(h.months, h.statuses, [h.total]));

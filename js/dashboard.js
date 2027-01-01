@@ -101,11 +101,18 @@
   const PIVOT_DEFAULT_YEAR = "2026";
   const PIVOT_STATUSES = ["AC", "AR", "DC", "DP", "FW", "IT", "NR", "PN", "RC", "RO", "SP", "", "#N/A"];
   const PIVOT_STATUS_LABELS = PIVOT_STATUSES.map((s) => (s === "" ? "(blank)" : s));
-  const PIVOT_STATUS_SET = new Set(PIVOT_STATUSES);
   const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
+  /* Any status other than closed CL (and hidden DS / DV) counts as in-process.
+   * New status values appearing in the data are added to Column Labels
+   * automatically (known statuses keep workbook order, new ones appended). */
+  const PIVOT_EXCLUDED_STATUSES = new Set(["CL"]);
+  function isInprocessPivotStatus(st) {
+    return !PIVOT_EXCLUDED_STATUSES.has(st);
+  }
 
   /* DP / FW / RO / RF DATA pivot (Dashboard): Count of cn, Row Labels =
-   * Column BB main station, Column Labels = DP, FW, RO, RF statuses. */
+   * Column BB main station, Column Labels = dynamic Column AI l.a rang values
+   * for rows whose Column P status is DP, FW, RO or RF. */
   const DFRF_STATUSES = ["DP", "FW", "RO", "RF"];
   const DFRF_STATUS_SET = new Set(DFRF_STATUSES);
 
@@ -741,7 +748,7 @@
        * the pivot year, grouped by main station. Blank / "-" stations are
        * hidden like the workbook pivot. Column Labels values come from the
        * actual Column R Pick Month and Column P status values in the data. */
-      if (cn.trim() !== "" && PIVOT_STATUS_SET.has(status)) {
+      if (cn.trim() !== "" && isInprocessPivotStatus(status)) {
         const yRaw = rv(D.year);
         if (String(yRaw == null ? "" : yRaw).trim() === pYear) {
           const hub = rv(D.hub).trim();
@@ -878,10 +885,26 @@
       const ib = PIVOT_STATUS_IDX.has(b) ? PIVOT_STATUS_IDX.get(b) : PIVOT_STATUSES.length;
       return ia - ib || String(a).localeCompare(String(b));
     });
-    const pivotMonths = allPivotMonths.filter((m) => pMonthSelSet.size === 0 || pMonthSelSet.has(m));
-    const pivotStatuses = allPivotStatuses.filter((s) => pStatusSelSet.size === 0 || pStatusSelSet.has(s));
-    const pivotStatusLabels = pivotStatuses.map((s) => (s === "" ? "(blank)" : s));
     const hubList = Array.from(pivotHubMap.values());
+    /* Dynamic Column Labels: selected values plus auto-hide any column that
+     * has zero rows after the other Column Labels filter / dashboard filters. */
+    const pivotMonths = allPivotMonths
+      .filter((m) => pMonthSelSet.size === 0 || pMonthSelSet.has(m))
+      .filter((m) => {
+        for (let i = 0; i < hubList.length; i++) {
+          if ((hubList[i].monthCounts.get(m) || 0) > 0) return true;
+        }
+        return false;
+      });
+    const pivotStatuses = allPivotStatuses
+      .filter((s) => pStatusSelSet.size === 0 || pStatusSelSet.has(s))
+      .filter((s) => {
+        for (let i = 0; i < hubList.length; i++) {
+          if ((hubList[i].statusCounts.get(s) || 0) > 0) return true;
+        }
+        return false;
+      });
+    const pivotStatusLabels = pivotStatuses.map((s) => (s === "" ? "(blank)" : s));
     const pivotTotals = {
       months: pivotMonths.map((m) => {
         let n = 0;
@@ -927,12 +950,21 @@
       value: k,
       label: dfrfRangeLabels.get(k) || k,
     }));
-    const dfrfRangeKeys = allDfrfRangeKeys.filter((k) => dRangeSelSet.size === 0 || dRangeSelSet.has(k));
+    const dfrfHubList = Array.from(dfrfHubMap.values());
+    /* Dynamic Column Labels: selected l.a rang values plus auto-hide columns
+     * that have zero rows after status / dashboard filters. */
+    const dfrfRangeKeys = allDfrfRangeKeys
+      .filter((k) => dRangeSelSet.size === 0 || dRangeSelSet.has(k))
+      .filter((k) => {
+        for (let i = 0; i < dfrfHubList.length; i++) {
+          if ((dfrfHubList[i].counts.get(k) || 0) > 0) return true;
+        }
+        return false;
+      });
     const dfrfRanges = dfrfRangeKeys.map((k) => ({
       key: k,
       label: dfrfRangeLabels.get(k) || k,
     }));
-    const dfrfHubList = Array.from(dfrfHubMap.values());
     const dfrfPivot = {
       statuses: DFRF_STATUSES.slice(),
       statusOptions: DFRF_STATUSES.slice(),
@@ -2093,7 +2125,7 @@
     const match = (ref) => {
       const st = pivotRowValue(engine, ref, cStatus);
       if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(st)) return false;
-      if (!PIVOT_STATUS_SET.has(st)) return false;
+      if (!isInprocessPivotStatus(st)) return false;
       if (allowedStatuses && !allowedStatuses.has(st)) return false;
       if (statusWanted !== null && st !== statusWanted) return false;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
