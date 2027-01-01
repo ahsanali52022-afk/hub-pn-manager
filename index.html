@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hub PN Manager — All Sheet</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234f46e5'/><path d='M26 68V36l24-14 24 14v32H58V48H42v20z' fill='white'/></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=43" />
+  <link rel="stylesheet" href="css/style.css?v=44" />
 </head>
 <body>
   <header class="topbar">
@@ -1234,7 +1234,7 @@
           <div>Leopards server cross-origin requests allow nahi karta, is liye portal me login hone ke bawajood <strong>Send Requests</strong> yahan se kaam nahi karta (is liye woh button GitHub Pages par hide hai). <strong>One-Click</strong> tareeqa:</div>
           <ol>
             <li><strong>🔐 Login (User &amp; Password)</strong> tab kholein, apna Leopards <strong>Email Address + Password</strong> likhein — ya dono khali chhor dein — aur <strong>⚡ One-Click Fetcher (.cmd)</strong> download karein.</li>
-            <li>Downloaded <code>Leopards-OneClick.cmd</code> ko <strong>double-click</strong> karein. Agar Email/Password khali chhode ya login fail ho jaye to ek <strong>Leopards Login window</strong> khulegi — wahan Email Address + Password enter karke <strong>Login &amp; Start</strong> dabayein. Phir script khud saari files ek naye <code>LeopardsBulk-yyyyMMdd-HHmmss</code> folder me download karega, un sab ko ek hi Excel sheet (<code>Leopards-Combined-yyyyMMdd-HHmmss.xlsx</code> → <code>Combined</code>) me ek dusre ke neeche add karega aur folder khol dega. Portal ya Snippets ki zaroorat nahi.</li>
+            <li>Downloaded <code>Leopards-OneClick.cmd</code> ko <strong>double-click</strong> karein. Agar Email/Password khali chhode ya login fail ho jaye to ek <strong>Leopards Login window</strong> khulegi — wahan Email Address + Password enter karke <strong>Login &amp; Start</strong> dabayein. Phir script khud saari files ek naye <code>LeopardsBulk-yyyyMMdd-HHmmss</code> folder me download karega, un sab ko ek hi Excel sheet (<code>Leopards-Combined-yyyyMMdd-HHmmss.xlsx</code> → <code>Combined</code>) me ek dusre ke neeche add karega aur folder khol dega. Jis chunk ka jawab EMPTY / No Record Found aaye us ke saare CNs alag file <code>NoRecordFound-CNs.txt</code> me usi folder me save honge. Portal ya Snippets ki zaroorat nahi.</li>
             <li>Chrome download bar me <strong>Keep</strong> poochhe to <strong>Keep</strong> karein; Windows SmartScreen warning aaye to <strong>More info → Run anyway</strong>.</li>
             <li><em>(Optional backup)</em> Agar <code>.cmd</code> na chale to <strong>⇩ Download Runner (.js)</strong> lein aur Leopards portal tab (<a href="https://leopardsweb.com/leop/" target="_blank" rel="noopener">https://leopardsweb.com/leop/</a>) me <strong>F12 → Sources → Snippets → + New snippet</strong> me paste kar ke <strong>Ctrl+Enter</strong> dabayein.</li>
           </ol>
@@ -1269,7 +1269,7 @@
             <label class="check"><input type="checkbox" id="leopardsAutoDownload" checked /> <span>Response aane par file foran download karein</span></label>
           </div>
           <p class="muted lf-note" id="leopardsNote">
-            <strong>Note:</strong> Leopards ERP server cross-origin requests allow nahi karta (CORS) aur login session <code>leopardsweb.com</code> par hota hai. Is liye GitHub Pages par direct <strong>Send Requests</strong> hamesha <code>Failed to fetch</code> deta hai — chahe portal me login ho. Sab se asaan tareeqa: <strong>⚡ One-Click Fetcher (.cmd)</strong> download karein aur usay Windows par double-click karein — wo login window khud khol sakta hai (agar credentials khali hon ya login fail ho) aur phir saari files ek folder me download karta hai. Backup ke liye <strong>⇩ Download Runner (.js)</strong> bhi mojood hai (Leopards portal tab → <strong>F12 → Sources → Snippets</strong>). Leopards Bulk Reports page par <strong>CNs Limit 40,000</strong> likha hai — default chunk 40,000 hai; agar Type 5 (MIS on) request phir bhi timeout ya fail ho to chunk size 20,000 ya kam kar ke nayi <code>.cmd</code> file banayein (har request ab 600s tak wait karti hai aur timeout/transient error par ek dafa khud retry hoti hai; ek request fail ho to baqi requests rukti nahi). Download ke baad saari <code>.xlsx</code> response files automatically ek hi workbook <code>Leopards-Combined-yyyyMMdd-HHmmss.xlsx</code> ki single <code>Combined</code> sheet me ek dusre ke neeche add ho jati hain (header sirf ek dafa).
+            <strong>Note:</strong> Leopards ERP server cross-origin requests allow nahi karta (CORS) aur login session <code>leopardsweb.com</code> par hota hai. Is liye GitHub Pages par direct <strong>Send Requests</strong> hamesha <code>Failed to fetch</code> deta hai — chahe portal me login ho. Sab se asaan tareeqa: <strong>⚡ One-Click Fetcher (.cmd)</strong> download karein aur usay Windows par double-click karein — wo login window khud khol sakta hai (agar credentials khali hon ya login fail ho) aur phir saari files ek folder me download karta hai. Backup ke liye <strong>⇩ Download Runner (.js)</strong> bhi mojood hai (Leopards portal tab → <strong>F12 → Sources → Snippets</strong>). Leopards Bulk Reports page par <strong>CNs Limit 40,000</strong> likha hai — default chunk 40,000 hai; agar Type 5 (MIS on) request phir bhi timeout ya fail ho to chunk size 20,000 ya kam kar ke nayi <code>.cmd</code> file banayein (har request ab 600s tak wait karti hai aur timeout/transient error par ek dafa khud retry hoti hai; ek request fail ho to baqi requests rukti nahi). Download ke baad saari <code>.xlsx</code> response files automatically ek hi workbook <code>Leopards-Combined-yyyyMMdd-HHmmss.xlsx</code> ki single <code>Combined</code> sheet me ek dusre ke neeche add ho jati hain (header sirf ek dafa). Jis chunk ka response EMPTY / <code>No Record Found</code> aata hai us ke tamam CNs ek alag text file <code>NoRecordFound-CNs.txt</code> me save hote hain (ek CN per line, duplicate chunks sirf ek dafa) aur console par chunk number + CN count bhi dikhta hai.
             <a href="https://leopardsweb.com/leop/CMS/CodReports/Index" target="_blank" rel="noopener">Leopards Bulk Reports page ↗</a>
           </p>
           <div id="leopardsProgressWrap" hidden>
@@ -1327,14 +1327,14 @@
   <div class="toast" id="toast" hidden></div>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <script src="js/engine.js?v=43"></script>
-  <script src="js/formulas.js?v=43"></script>
-  <script src="js/last_activity.js?v=43"></script>
-  <script src="js/logistics_cod.js?v=43"></script>
-  <script src="js/multiselect.js?v=43"></script>
-  <script src="js/publish.js?v=43"></script>
-  <script src="js/app.js?v=43"></script>
-  <script src="js/dashboard.js?v=43"></script>
-  <script src="js/leopards_fetch.js?v=43"></script>
+  <script src="js/engine.js?v=44"></script>
+  <script src="js/formulas.js?v=44"></script>
+  <script src="js/last_activity.js?v=44"></script>
+  <script src="js/logistics_cod.js?v=44"></script>
+  <script src="js/multiselect.js?v=44"></script>
+  <script src="js/publish.js?v=44"></script>
+  <script src="js/app.js?v=44"></script>
+  <script src="js/dashboard.js?v=44"></script>
+  <script src="js/leopards_fetch.js?v=44"></script>
 </body>
 </html>

@@ -1793,6 +1793,7 @@ try {
 
   $ok = 0
   $empty = 0
+  $emptyChunkIdx = @()
   $fail = 0
   $blocked = $false
   $seq = 0
@@ -1872,6 +1873,7 @@ try {
           break
         }
         $empty++
+        if ($emptyChunkIdx -notcontains $ci) { $emptyChunkIdx += $ci }
         Write-Host (' EMPTY - ' + (Get-ServerMessage $html)) -ForegroundColor Yellow
         continue
       }
@@ -1889,12 +1891,36 @@ try {
     }
   }
 
+  $emptyListName = ''
+  $emptyCnCount = 0
+  if ($emptyChunkIdx.Count -gt 0) {
+    $seenCn = New-Object 'System.Collections.Generic.HashSet[string]'
+    $emptyList = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($eci in $emptyChunkIdx) {
+      $chunkText = [string]$chunks[$eci]
+      foreach ($cnRaw in [regex]::Split($chunkText, '\r?\n')) {
+        $cn = $cnRaw.Trim()
+        if ($cn -and $seenCn.Add($cn)) { $emptyList.Add($cn) }
+      }
+    }
+    $emptyListName = 'NoRecordFound-CNs.txt'
+    $emptyListPath = Join-Path $outDir $emptyListName
+    $emptyArr = $emptyList.ToArray()
+    [System.IO.File]::WriteAllLines($emptyListPath, $emptyArr, (New-Object System.Text.UTF8Encoding($false)))
+    $emptyCnCount = $emptyArr.Length
+  }
+
   Write-Host ''
   $line = 'Done: ' + $ok + ' / ' + $total + ' files downloaded'
   if ($empty -gt 0) { $line += ' - ' + $empty + ' empty (No Record / HTML)' }
   if ($fail -gt 0) { $line += ' - ' + $fail + ' failed' }
   if ($ok -eq 0) { $line += ' - koi file download nahi hui' }
   Write-Host $line -ForegroundColor Cyan
+  if ($emptyListName) {
+    $chunkLabels = @()
+    foreach ($eci in $emptyChunkIdx) { $chunkLabels += ('Chunk ' + ($eci + 1)) }
+    Write-Host ('No Record Found CNs: ' + ($chunkLabels -join ', ') + ' -> ' + $emptyListName + ' (' + $emptyCnCount + ' CNs)') -ForegroundColor Yellow
+  }
   if ($blocked) {
     Write-Host 'Leopards login page mila - email/password check karein aur nayi .cmd file banayein.' -ForegroundColor Red
   }
@@ -1913,8 +1939,9 @@ try {
       Write-Host (' SKIP - ' + $_.Exception.Message) -ForegroundColor Yellow
     }
   }
-  if ($ok -gt 0) {
+  if ($ok -gt 0 -or $emptyListName) {
     if ($combinedName) { Write-Host ('Combined Excel: ' + $combinedName) -ForegroundColor Green }
+    if ($emptyListName) { Write-Host ('No Record Found CNs file: ' + $emptyListName + ' (' + $emptyCnCount + ' CNs)') -ForegroundColor Yellow }
     Write-Host ('Folder: ' + $outDir)
     Start-Process -FilePath explorer.exe -ArgumentList ('"' + $outDir + '"')
   } else {
@@ -2042,7 +2069,7 @@ try {
         var loginHint = (creds && creds.email && creds.password)
           ? "pehle aap ke Email/Password se login karega (fail hone par login window khulegi jismein dobara enter kar sakte hain)"
           : "login window khud khulegi jismein Email Address aur Password enter karne hain";
-        setLoginMsg("One-Click Fetcher download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests, " + fmtInt(built.chunks.length) + " chunk). Ab " + fileName + " ko double-click karein — " + loginHint + ", phir saari files ek naye LeopardsBulk folder me save karke folder khol dega. Chrome download bar me 'Keep' poochhe to Keep karein; Windows SmartScreen warning aaye to More info → Run anyway." + ((creds && creds.email && creds.password) ? " Password is file ke andar hai — kaam ke baad delete kar dein." : ""), "ok");
+        setLoginMsg("One-Click Fetcher download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests, " + fmtInt(built.chunks.length) + " chunk). Ab " + fileName + " ko double-click karein — " + loginHint + ", phir saari files ek naye LeopardsBulk folder me save karke folder khol dega (EMPTY / No Record Found chunks ke CNs bhi usi folder me NoRecordFound-CNs.txt me save honge). Chrome download bar me 'Keep' poochhe to Keep karein; Windows SmartScreen warning aaye to More info → Run anyway." + ((creds && creds.email && creds.password) ? " Password is file ke andar hai — kaam ke baad delete kar dein." : ""), "ok");
       } else if (creds) {
         setLoginMsg("Auto-Login Runner download ho gaya (" + fmtBytes(blob.size) + ", " + fmtInt(reqCount) + " requests). Ab Leopards portal tab (https://leopardsweb.com/leop/) kholein → F12 → Sources → Snippets → + New snippet → is file ka poora content paste → Ctrl+Enter. Script pehle aap ke Email/Password se login karegi (already logged in ho to skip) aur phir files download karegi. Agar email/password ghalat ho to runner panel me error aayega aur dobara enter karke Login & Send kar sakte hain.", "ok");
       } else {
