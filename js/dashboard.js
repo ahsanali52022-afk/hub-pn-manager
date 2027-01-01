@@ -300,6 +300,9 @@
     return o;
   }
   let filters = freshFilters();
+  /* INPROCESS COD DATA pivot-only Column Labels filter (does not affect KPIs
+   * or other dashboard widgets): selected Pick Month / Column P status columns. */
+  const pivotColFilters = { month: [], status: [] };
 
   function normValues(v) {
     if (Array.isArray(v)) {
@@ -564,7 +567,7 @@
   /* ============================================================
    * Aggregation over the dataset (base + locals, edits applied)
    * ============================================================ */
-  function computeData(engine, refs, pivotYear) {
+  function computeData(engine, refs, pivotYear, pivotColSel) {
     const map = colMap(engine);
     const desc = (x) => {
       const c = map[x];
@@ -592,14 +595,17 @@
       hub: desc("BB"),
     };
     const pYear = String(pivotYear || PIVOT_DEFAULT_YEAR).trim() || PIVOT_DEFAULT_YEAR;
-    const pivotMonths = MONTH_NAMES.map((m) => m + "-" + pYear);
-    const pivotMonthIdx = new Map(pivotMonths.map((m, i) => [m, i]));
+    const pColState = pivotColSel || pivotColFilters;
+    const pMonthSel = normValues(pColState.month);
+    const pStatusSel = normValues(pColState.status);
+    const pMonthSelSet = new Set(pMonthSel);
+    const pStatusSelSet = new Set(pStatusSel);
+    // Available Column Labels values from the current dashboard-filtered rows
+    // (before the pivot-only column filter, so the filter options stay usable).
+    const pivotMonthAvailable = new Map();
+    const pivotStatusAvailable = new Map();
     const pivotHubMap = new Map();
-    const pivotTotals = {
-      months: new Array(pivotMonths.length).fill(0),
-      statuses: new Array(PIVOT_STATUSES.length).fill(0),
-      total: 0,
-    };
+    let pivotGrandTotal = 0;
 
     const nBase = engine.nBase;
     const edits = engine.edits;
@@ -700,33 +706,29 @@
 
       /* INPROCESS COD DATA pivot row: Count of cn for in-process statuses in
        * the pivot year, grouped by main station. Blank / "-" stations are
-       * hidden like the workbook pivot. */
+       * hidden like the workbook pivot. Column Labels values come from the
+       * actual Column R Pick Month and Column P status values in the data. */
       if (cn.trim() !== "" && PIVOT_STATUS_SET.has(status)) {
         const yRaw = rv(D.year);
         if (String(yRaw == null ? "" : yRaw).trim() === pYear) {
           const hub = rv(D.hub).trim();
           if (hub !== "" && hub !== "-" && hub.toUpperCase() !== "#N/A") {
-            let hp = pivotHubMap.get(hub);
-            if (!hp) {
-              hp = {
-                label: hub,
-                total: 0,
-                months: new Array(pivotMonths.length).fill(0),
-                statuses: new Array(PIVOT_STATUSES.length).fill(0),
-              };
-              pivotHubMap.set(hub, hp);
-            }
-            hp.total++;
-            pivotTotals.total++;
-            const si = PIVOT_STATUS_IDX.get(status);
-            if (si !== undefined) {
-              hp.statuses[si]++;
-              pivotTotals.statuses[si]++;
-            }
-            const mi = pivotMonthIdx.get(month);
-            if (mi !== undefined) {
-              hp.months[mi]++;
-              pivotTotals.months[mi]++;
+            const pMonthRaw = rv(D.pickMonth);
+            const pMonth = pMonthRaw == null ? "" : String(pMonthRaw).trim();
+            if (pMonth !== "") pivotMonthAvailable.set(pMonth, (pivotMonthAvailable.get(pMonth) || 0) + 1);
+            pivotStatusAvailable.set(status, (pivotStatusAvailable.get(status) || 0) + 1);
+            const monthOk = pMonthSelSet.size === 0 || pMonthSelSet.has(pMonth);
+            const statusOk = pStatusSelSet.size === 0 || pStatusSelSet.has(status);
+            if (monthOk && statusOk) {
+              let hp = pivotHubMap.get(hub);
+              if (!hp) {
+                hp = { label: hub, total: 0, monthCounts: new Map(), statusCounts: new Map() };
+                pivotHubMap.set(hub, hp);
+              }
+              hp.total++;
+              pivotGrandTotal++;
+              if (pMonth !== "") hp.monthCounts.set(pMonth, (hp.monthCounts.get(pMonth) || 0) + 1);
+              hp.statusCounts.set(status, (hp.statusCounts.get(status) || 0) + 1);
             }
           }
         }
@@ -797,12 +799,53 @@
       for (let li = 0; li < local.length; li++) processRow(true, li, undefined);
     }
 
+    const allPivotMonths = Array.from(pivotMonthAvailable.keys());
+    allPivotMonths.sort((a, b) => {
+      const pa = parseMonth(a), pb = parseMonth(b);
+      if (pa && pb) return pa.t - pb.t || a.localeCompare(b);
+      if (pa) return -1;
+      if (pb) return 1;
+      return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+    });
+    const allPivotStatuses = Array.from(pivotStatusAvailable.keys());
+    allPivotStatuses.sort((a, b) => {
+      const ia = PIVOT_STATUS_IDX.has(a) ? PIVOT_STATUS_IDX.get(a) : PIVOT_STATUSES.length;
+      const ib = PIVOT_STATUS_IDX.has(b) ? PIVOT_STATUS_IDX.get(b) : PIVOT_STATUSES.length;
+      return ia - ib || String(a).localeCompare(String(b));
+    });
+    const pivotMonths = allPivotMonths.filter((m) => pMonthSelSet.size === 0 || pMonthSelSet.has(m));
+    const pivotStatuses = allPivotStatuses.filter((s) => pStatusSelSet.size === 0 || pStatusSelSet.has(s));
+    const pivotStatusLabels = pivotStatuses.map((s) => (s === "" ? "(blank)" : s));
+    const hubList = Array.from(pivotHubMap.values());
+    const pivotTotals = {
+      months: pivotMonths.map((m) => {
+        let n = 0;
+        for (let i = 0; i < hubList.length; i++) n += hubList[i].monthCounts.get(m) || 0;
+        return n;
+      }),
+      statuses: pivotStatuses.map((s) => {
+        let n = 0;
+        for (let i = 0; i < hubList.length; i++) n += hubList[i].statusCounts.get(s) || 0;
+        return n;
+      }),
+      total: pivotGrandTotal,
+    };
+    const pivotHubs = hubList.map((hp) => ({
+      label: hp.label,
+      total: hp.total,
+      months: pivotMonths.map((m) => hp.monthCounts.get(m) || 0),
+      statuses: pivotStatuses.map((s) => hp.statusCounts.get(s) || 0),
+    })).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
     const inprocessPivot = {
       year: pYear,
       months: pivotMonths,
-      statuses: PIVOT_STATUSES.slice(),
-      statusLabels: PIVOT_STATUS_LABELS.slice(),
-      hubs: Array.from(pivotHubMap.values()).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label)),
+      statuses: pivotStatuses,
+      statusLabels: pivotStatusLabels,
+      monthOptions: allPivotMonths,
+      statusOptions: allPivotStatuses,
+      selectedMonths: pMonthSel,
+      selectedStatuses: pStatusSel,
+      hubs: pivotHubs,
       totals: pivotTotals,
     };
 
@@ -1015,6 +1058,66 @@
 
   const quickWidgets = {};
   const colWidgets = new Map();
+  const pivotFilterWidgets = {};
+  let pivotFilterWidgetsBuilt = false;
+
+  function buildPivotFilterWidgets() {
+    if (pivotFilterWidgetsBuilt) return;
+    if (!window.HubMultiSelect) return;
+    pivotFilterWidgetsBuilt = true;
+    const labelOf = (v) => (v === "" ? "(blank)" : String(v));
+    const defs = [
+      {
+        key: "month",
+        hostId: "dashPivotFMonth",
+        allLabel: "Pick Month: All",
+        shortLabel: "Pick Month",
+        title: "Column Labels filter — Pick Month (Column R) multi-select",
+      },
+      {
+        key: "status",
+        hostId: "dashPivotFStatus",
+        allLabel: "Status (P): All",
+        shortLabel: "Status (P)",
+        title: "Column Labels filter — Column P status multi-select",
+      },
+    ];
+    for (let i = 0; i < defs.length; i++) {
+      const def = defs[i];
+      const host = $(def.hostId);
+      if (!host) continue;
+      const w = createMultiSelect(host, {
+        id: "pivotcol:" + def.key,
+        allLabel: def.allLabel,
+        shortLabel: def.shortLabel,
+        title: def.title,
+        labelOf,
+        getSelected: () => normValues(pivotColFilters[def.key]),
+        setSelected: (arr) => {
+          pivotColFilters[def.key] = normValues(arr);
+          scheduleShow(120);
+        },
+        getOptions: () => {
+          const p = lastData && lastData.inprocessPivot;
+          if (!p) return [];
+          const list = def.key === "month" ? (p.monthOptions || []) : (p.statusOptions || []);
+          return list.map((v) => ({ value: v, label: labelOf(v) }));
+        },
+      });
+      if (w) pivotFilterWidgets[def.key] = w;
+    }
+  }
+
+  function syncPivotFilterWidgets() {
+    if (!pivotFilterWidgetsBuilt) return;
+    for (const k in pivotFilterWidgets) {
+      if (pivotFilterWidgets[k]) pivotFilterWidgets[k].sync();
+    }
+    const clearBtn = $("dashPivotFilterClear");
+    if (clearBtn) {
+      clearBtn.disabled = !(normValues(pivotColFilters.month).length || normValues(pivotColFilters.status).length);
+    }
+  }
 
   function buildQuickWidget(def) {
     const host = $(filterElId(def.key));
@@ -1173,11 +1276,22 @@
     for (const k in quickWidgets) {
       if (quickWidgets[k]) quickWidgets[k].sync();
     }
+    buildPivotFilterWidgets();
+    syncPivotFilterWidgets();
     renderColumnFilters();
 
     // event bindings (first call only)
     if (!buildFilters._bound) {
       buildFilters._bound = true;
+      const pClear = $("dashPivotFilterClear");
+      if (pClear) {
+        pClear.addEventListener("click", () => {
+          pivotColFilters.month = [];
+          pivotColFilters.status = [];
+          closeOpenWidget();
+          show();
+        });
+      }
       ["search", "minAmt", "maxAmt"].forEach((key) => {
         const el = $(filterElId(key));
         if (el) el.addEventListener("input", () => {
@@ -1270,6 +1384,8 @@
   function clearFilters() {
     closeOpenWidget();
     filters = freshFilters();
+    pivotColFilters.month = [];
+    pivotColFilters.status = [];
     ["search", "minAmt", "maxAmt", "from", "to"].forEach((key) => {
       const el = $(filterElId(key));
       if (el) el.value = "";
@@ -1590,30 +1706,37 @@
     }).join("");
   }
 
+  function inprocessPivotColFilterActive() {
+    return normValues(pivotColFilters.month).length > 0 || normValues(pivotColFilters.status).length > 0;
+  }
+
   function renderInprocessPivot(d) {
     const host = $("dashPivotTable");
     if (!host) return;
     const p = d.inprocessPivot;
     if (!p) return;
-    const months = p.months;
-    const statusLabels = p.statusLabels;
+    const months = p.months || [];
+    const statuses = p.statuses || [];
+    const statusLabels = p.statusLabels || [];
     const nCols = 1 + months.length + statusLabels.length + 1;
+    let groups = `<th class="pivot-left pivot-count">Count of cn</th>`;
+    if (months.length) groups += `<th class="pivot-group" colspan="${months.length}" title="Column Labels — Column R Pick Month">Column Labels</th>`;
+    if (statusLabels.length) groups += `<th class="pivot-group" colspan="${statusLabels.length}" title="Column Labels — Column P status">Column Labels</th>`;
+    groups += `<th class="pivot-group pivot-gt-head"></th>`;
     let html = `<thead>` +
-      `<tr class="pivot-group-row">` +
-        `<th class="pivot-left pivot-count">Count of cn</th>` +
-        `<th class="pivot-group" colspan="${months.length}">Column Labels</th>` +
-        `<th class="pivot-group" colspan="${statusLabels.length}">Column Labels</th>` +
-        `<th class="pivot-group pivot-gt-head"></th>` +
-      `</tr>` +
+      `<tr class="pivot-group-row">${groups}</tr>` +
       `<tr class="pivot-col-row">` +
         `<th class="pivot-left">Row Labels</th>` +
-        months.map((m) => `<th>${esc(m)}</th>`).join("") +
-        statusLabels.map((m) => `<th>${esc(m)}</th>`).join("") +
+        months.map((m) => `<th title="Column R · Pick Month">${esc(m)}</th>`).join("") +
+        statuses.map((s, i) => `<th title="Column P · status">${esc(statusLabels[i])}</th>`).join("") +
         `<th class="pivot-gt-head">Grand Total</th>` +
       `</tr>` +
     `</thead><tbody>`;
     if (!p.hubs.length) {
-      html += `<tr><td class="pivot-empty muted" colspan="${nCols}">No in-process rows match the current dashboard filters.</td></tr>`;
+      const msg = inprocessPivotColFilterActive()
+        ? "No in-process rows match the selected Column Labels filter (Pick Month / status)."
+        : "No in-process rows match the current dashboard filters.";
+      html += `<tr><td class="pivot-empty muted" colspan="${nCols}">${esc(msg)}</td></tr>`;
     } else {
       const pcell = (n, attrs, extraCls) => {
         const cls = "num" + (extraCls ? " " + extraCls : "");
@@ -1625,7 +1748,7 @@
         html += `<tr>` +
           `<th scope="row" class="pivot-left pivot-click" data-pv-cell="1"${hubAttr} title="Click to view all rows of ${esc(h.label)}">${esc(h.label)}</th>` +
           h.months.map((n, i) => pcell(n, `${hubAttr} data-pv-month="${esc(months[i])}"`, "")).join("") +
-          h.statuses.map((n, i) => pcell(n, `${hubAttr} data-pv-status="${esc(p.statuses[i])}"`, "")).join("") +
+          h.statuses.map((n, i) => pcell(n, `${hubAttr} data-pv-status="${esc(statuses[i])}"`, "")).join("") +
           pcell(h.total, hubAttr, "pivot-gt") +
         `</tr>`;
       }
@@ -1633,7 +1756,7 @@
       html += `<tr class="pivot-total-row">` +
         `<th scope="row" class="pivot-left pivot-click" data-pv-cell="1" title="Click to view all in-process rows">Grand Total</th>` +
         t.months.map((n, i) => pcell(n, `data-pv-month="${esc(months[i])}"`, "")).join("") +
-        t.statuses.map((n, i) => pcell(n, `data-pv-status="${esc(p.statuses[i])}"`, "")).join("") +
+        t.statuses.map((n, i) => pcell(n, `data-pv-status="${esc(statuses[i])}"`, "")).join("") +
         pcell(t.total, "", "pivot-gt") +
       `</tr>`;
     }
@@ -1642,13 +1765,26 @@
 
     const note = $("dashPivotNote");
     if (note) {
-      note.textContent = `Count of cn · Row Labels = Column BB main station · months = Column R Pick Month · ` +
-        `statuses = Column P in-process (AC, AR, DC, DP, FW, IT, NR, PN, RC, RO, SP, blank, #N/A) · ` +
+      const mOpts = p.monthOptions || [];
+      const sOpts = p.statusOptions || [];
+      const mCount = fmtInt(months.length) + (mOpts.length !== months.length ? ` of ${fmtInt(mOpts.length)}` : "");
+      const sCount = fmtInt(statuses.length) + (sOpts.length !== statuses.length ? ` of ${fmtInt(sOpts.length)}` : "");
+      const colBits = [];
+      if ((p.selectedMonths || []).length) colBits.push(`Pick Month = ${p.selectedMonths.map((m) => m === "" ? "(blank)" : m).join(", ")}`);
+      if ((p.selectedStatuses || []).length) colBits.push(`status = ${p.selectedStatuses.map((s) => s === "" ? "(blank)" : s).join(", ")}`);
+      note.textContent = `Count of cn · Row Labels = Column BB main station · Column Labels = Column R Pick Month (${mCount}) + ` +
+        `Column P in-process status (${sCount}) · ` +
         `Year ${p.year}${p.year === PIVOT_DEFAULT_YEAR && normValues(filters.year).length === 0 ? " (default)" : ""} · ` +
-        `${fmtInt(p.hubs.length)} stations · kisi bhi value par click karein us ke rows dekhne ke liye · dashboard filters applied`;
+        `${fmtInt(p.hubs.length)} stations` +
+        (colBits.length ? ` · Column Labels filter: ${colBits.join(" · ")}` : "") +
+        ` · kisi bhi value par click karein us ke rows dekhne ke liye · dashboard filters applied`;
     }
     const badge = $("dashPivotBadge");
-    if (badge) badge.textContent = `${fmtInt(p.totals.total)} in-process CNs · ${p.year}`;
+    if (badge) {
+      badge.textContent = `${fmtInt(p.totals.total)} in-process CNs · ${p.year}` +
+        (inprocessPivotColFilterActive() ? " · column filter" : "");
+    }
+    syncPivotFilterWidgets();
   }
 
   /* ============================================================
@@ -1680,15 +1816,22 @@
     const hubWanted = opts.hub ? String(opts.hub) : "";
     const monthWanted = opts.month ? String(opts.month) : "";
     const statusWanted = opts.status != null ? String(opts.status) : null;
+    const allowedMonths = Array.isArray(opts.allowedMonths) && opts.allowedMonths.length
+      ? new Set(opts.allowedMonths.map((v) => String(v))) : null;
+    const allowedStatuses = Array.isArray(opts.allowedStatuses) && opts.allowedStatuses.length
+      ? new Set(opts.allowedStatuses.map((v) => String(v))) : null;
     const out = [];
     const match = (ref) => {
       const st = pivotRowValue(engine, ref, cStatus);
       if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(st)) return false;
       if (!PIVOT_STATUS_SET.has(st)) return false;
+      if (allowedStatuses && !allowedStatuses.has(st)) return false;
       if (statusWanted !== null && st !== statusWanted) return false;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
       if (pivotRowValue(engine, ref, cYear).trim() !== year) return false;
-      if (monthWanted && pivotRowValue(engine, ref, cMonth).trim() !== monthWanted) return false;
+      const pMonth = pivotRowValue(engine, ref, cMonth).trim();
+      if (allowedMonths && !allowedMonths.has(pMonth)) return false;
+      if (monthWanted && pMonth !== monthWanted) return false;
       const hub = pivotRowValue(engine, ref, cHub).trim();
       if (hub === "" || hub === "-" || hub.toUpperCase() === "#N/A") return false;
       if (hubWanted && hub !== hubWanted) return false;
@@ -2075,6 +2218,8 @@
       hub,
       month,
       status,
+      allowedMonths: (p.selectedMonths || []).length ? p.selectedMonths : null,
+      allowedStatuses: (p.selectedStatuses || []).length ? p.selectedStatuses : null,
     });
     const statusLabel = hasStatus ? (status === "" ? "(blank)" : status) : "";
     const label = !hub && !month && !hasStatus
@@ -2085,6 +2230,8 @@
     if (month) descParts.push(`Pick Month: ${month}`);
     if (hasStatus) descParts.push(`Status: ${statusLabel}`);
     if (!hub && !month && !hasStatus) descParts.push("All in-process rows");
+    if ((p.selectedMonths || []).length) descParts.push(`Column months filter: ${p.selectedMonths.join(", ")}`);
+    if ((p.selectedStatuses || []).length) descParts.push(`Column status filter: ${p.selectedStatuses.map((s) => s === "" ? "(blank)" : s).join(", ")}`);
     const desc = descParts.join(" · ") + ` · Year ${p.year}`;
     openRowsDrill({
       refs,
@@ -2335,7 +2482,7 @@
         const map = colMap(engine);
         let refs = null;
         if (hasActiveDashFilters()) refs = buildFilteredRefs(engine, filters, map);
-        const data = computeData(engine, refs, resolvePivotYear(filters));
+        const data = computeData(engine, refs, resolvePivotYear(filters), pivotColFilters);
         const ms = performance.now() - t0;
         lastRefs = refs;
         lastData = data;
@@ -2415,6 +2562,7 @@
   window.HubDashboard = {
     show, refresh, computeData, buildFilteredRefs, resolvePivotYear,
     freshFilters, normValues, columnOptions, columnFilterName, ageingOptions, ageingLabel,
+    pivotColFilters,
     pivotCellRefs, openPivotDrill, openValueDrill, openTableDrill, openRowsDrill, closePivotDrill,
     computeLastActivityPivot, lastActivityCellRefs, openLastActivityDrill,
     renderPivotDrill, downloadPivotDrillCsv,
