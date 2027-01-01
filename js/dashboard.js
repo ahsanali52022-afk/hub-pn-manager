@@ -104,6 +104,11 @@
   const PIVOT_STATUS_SET = new Set(PIVOT_STATUSES);
   const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
 
+  /* DP / FW / RO / RF DATA pivot (Dashboard): Count of cn, Row Labels =
+   * Column BB main station, Column Labels = DP, FW, RO, RF statuses. */
+  const DFRF_STATUSES = ["DP", "FW", "RO", "RF"];
+  const DFRF_STATUS_SET = new Set(DFRF_STATUSES);
+
   function lastActivityBucketKey(v) {
     return String(v == null ? "" : v).trim().replace(/\s+/g, " ").toLowerCase();
   }
@@ -606,6 +611,8 @@
     const pivotStatusAvailable = new Map();
     const pivotHubMap = new Map();
     let pivotGrandTotal = 0;
+    const dfrfHubMap = new Map();
+    let dfrfGrandTotal = 0;
 
     const nBase = engine.nBase;
     const edits = engine.edits;
@@ -734,6 +741,23 @@
         }
       }
 
+      /* DP / FW / RO / RF DATA pivot row: Count of cn for DP / FW / RO / RF
+       * statuses grouped by main station (current dashboard filters applied). */
+      const dfStatus = status.trim();
+      if (cn.trim() !== "" && DFRF_STATUS_SET.has(dfStatus)) {
+        const hub = rv(D.hub).trim();
+        if (hub !== "" && hub !== "-" && hub.toUpperCase() !== "#N/A") {
+          let hd = dfrfHubMap.get(hub);
+          if (!hd) {
+            hd = { label: hub, total: 0, statusCounts: new Map() };
+            dfrfHubMap.set(hub, hd);
+          }
+          hd.total++;
+          dfrfGrandTotal++;
+          hd.statusCounts.set(dfStatus, (hd.statusCounts.get(dfStatus) || 0) + 1);
+        }
+      }
+
       const brand = rv(D.brand);
       if (D.brand && brand !== "") D.brand.fill++;
       bump(brandMap, brand, amt);
@@ -849,6 +873,24 @@
       totals: pivotTotals,
     };
 
+    const dfrfHubList = Array.from(dfrfHubMap.values());
+    const dfrfPivot = {
+      statuses: DFRF_STATUSES.slice(),
+      hubs: dfrfHubList.map((hd) => ({
+        label: hd.label,
+        total: hd.total,
+        counts: DFRF_STATUSES.map((s) => hd.statusCounts.get(s) || 0),
+      })).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label)),
+      totals: {
+        counts: DFRF_STATUSES.map((s) => {
+          let n = 0;
+          for (let i = 0; i < dfrfHubList.length; i++) n += dfrfHubList[i].statusCounts.get(s) || 0;
+          return n;
+        }),
+        total: dfrfGrandTotal,
+      },
+    };
+
     /* statuses (all, sorted desc by shipments) */
     const statuses = Array.from(statusMap.entries())
       .map(([key, o]) => ({ key, label: key === "" ? "(blank)" : key, n: o.n, amt: o.amt }))
@@ -946,6 +988,7 @@
       ageBuckets,
       fillRates,
       inprocessPivot,
+      dfrfPivot,
       pickMin, pickMax, bookingMin, bookingMax, lastMin, lastMax,
     };
   }
@@ -1787,6 +1830,60 @@
     syncPivotFilterWidgets();
   }
 
+  function renderDfrfPivot(d) {
+    const host = $("dashDfrfTable");
+    if (!host) return;
+    const p = d.dfrfPivot;
+    if (!p) return;
+    const statuses = p.statuses || DFRF_STATUSES;
+    const nCols = 1 + statuses.length + 1;
+    let html = `<thead>` +
+      `<tr class="pivot-group-row">` +
+        `<th class="pivot-left pivot-count">Count of cn</th>` +
+        `<th class="pivot-group" colspan="${statuses.length}" title="Column Labels — Column P status">Column Labels</th>` +
+        `<th class="pivot-group pivot-gt-head"></th>` +
+      `</tr>` +
+      `<tr class="pivot-col-row">` +
+        `<th class="pivot-left">Row Labels</th>` +
+        statuses.map((s) => `<th title="Column P · status">${esc(s)}</th>`).join("") +
+        `<th class="pivot-gt-head">Grand Total</th>` +
+      `</tr>` +
+    `</thead><tbody>`;
+    if (!p.hubs.length) {
+      html += `<tr><td class="pivot-empty muted" colspan="${nCols}">No DP / FW / RO / RF rows match the current dashboard filters.</td></tr>`;
+    } else {
+      const pcell = (n, attrs, extraCls) => {
+        const cls = "num" + (extraCls ? " " + extraCls : "");
+        if (!n) return `<td class="${cls}"></td>`;
+        return `<td class="${cls} pivot-click" data-df-cell="1"${attrs} title="Click to view ${esc(String(n))} rows">${esc(String(n))}</td>`;
+      };
+      for (const h of p.hubs) {
+        const hubAttr = ` data-df-hub="${esc(h.label)}"`;
+        html += `<tr>` +
+          `<th scope="row" class="pivot-left pivot-click" data-df-cell="1"${hubAttr} title="Click to view all DP / FW / RO / RF rows of ${esc(h.label)}">${esc(h.label)}</th>` +
+          h.counts.map((n, i) => pcell(n, `${hubAttr} data-df-status="${esc(statuses[i])}"`, "")).join("") +
+          pcell(h.total, hubAttr, "pivot-gt") +
+        `</tr>`;
+      }
+      const t = p.totals;
+      html += `<tr class="pivot-total-row">` +
+        `<th scope="row" class="pivot-left pivot-click" data-df-cell="1" title="Click to view all DP / FW / RO / RF rows">Grand Total</th>` +
+        t.counts.map((n, i) => pcell(n, `data-df-status="${esc(statuses[i])}"`, "")).join("") +
+        pcell(t.total, "", "pivot-gt") +
+      `</tr>`;
+    }
+    html += `</tbody>`;
+    host.innerHTML = html;
+
+    const note = $("dashDfrfNote");
+    if (note) {
+      note.textContent = `Count of cn · Row Labels = Column BB main station · Column Labels = Column P status (DP, FW, RO, RF) · ` +
+        `${fmtInt(p.hubs.length)} stations · dashboard filters applied · kisi bhi value par click karein us ke rows dekhne ke liye`;
+    }
+    const badge = $("dashDfrfBadge");
+    if (badge) badge.textContent = `${fmtInt(p.totals.total)} CNs · DP / FW / RO / RF`;
+  }
+
   /* ============================================================
    * Pivot drill-down (click a pivot value → show matching rows)
    * ============================================================ */
@@ -1857,6 +1954,75 @@
       if (match(ref)) out.push(ref);
     }
     return out;
+  }
+
+  /* Refs behind one DP / FW / RO / RF pivot cell: status in DP/FW/RO/RF,
+   * cn non-blank, valid main station, optional hub / status filter. */
+  function dfrfCellRefs(engine, opts) {
+    opts = opts || {};
+    const map = colMap(engine);
+    const cCn = map.B, cStatus = map.P, cHub = map.BB;
+    const hubWanted = opts.hub ? String(opts.hub) : "";
+    const statusWanted = opts.status != null && opts.status !== "" ? String(opts.status) : null;
+    const out = [];
+    const match = (ref) => {
+      const st = pivotRowValue(engine, ref, cStatus).trim();
+      if (engine.isHiddenStatusValue && engine.isHiddenStatusValue(st)) return false;
+      if (!DFRF_STATUS_SET.has(st)) return false;
+      if (statusWanted && st !== statusWanted) return false;
+      if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
+      const hub = pivotRowValue(engine, ref, cHub).trim();
+      if (hub === "" || hub === "-" || hub.toUpperCase() === "#N/A") return false;
+      if (hubWanted && hub !== hubWanted) return false;
+      return true;
+    };
+    if (Array.isArray(opts.refs)) {
+      for (let i = 0; i < opts.refs.length; i++) {
+        const ref = opts.refs[i];
+        if (match(ref)) out.push(ref);
+      }
+      return out;
+    }
+    const deletedSet = engine.deleted || new Set();
+    const pubDeletedSet = engine.pubDeleted || new Set();
+    for (let i = 0; i < engine.nBase; i++) {
+      if (deletedSet.has(i) || pubDeletedSet.has(i)) continue;
+      if (match(i)) out.push(i);
+    }
+    const local = engine.local || [];
+    for (let li = 0; li < local.length; li++) {
+      const ref = engine.nBase + li;
+      if (match(ref)) out.push(ref);
+    }
+    return out;
+  }
+
+  function openDfrfDrill(opts) {
+    const engine = window.hubpnEngine;
+    if (!engine || !$("pivotDrillModal")) return;
+    opts = opts || {};
+    const hub = opts.hub ? String(opts.hub) : "";
+    const status = opts.status ? String(opts.status) : "";
+    const filterRefs = Array.isArray(opts.refs) ? opts.refs : null;
+    const refs = dfrfCellRefs(engine, { hub, status, refs: filterRefs });
+    const stationLabel = hub || "All stations";
+    const label = status ? `${stationLabel} · ${status}` : stationLabel;
+    const descParts = [];
+    descParts.push(hub ? `Station: ${hub}` : "All stations");
+    if (status) descParts.push(`Status: ${status}`);
+    else descParts.push("Statuses: DP, FW, RO, RF");
+    const desc = descParts.join(" · ") + (filterRefs ? " · Dashboard filters applied" : "");
+    const slug = String(label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "drill";
+    openRowsDrill({
+      refs,
+      title: label,
+      desc,
+      modalTitle: "DP / FW / RO / RF DATA — " + label,
+      sub: `Count of cn · ${desc} · Column BB main station / P status`,
+      infoNote: "sheet order · live all sheet · statuses DP, FW, RO, RF" +
+        (filterRefs ? " · Dashboard filters applied" : ""),
+      csvName: `dp-fw-ro-rf-${slug}.csv`,
+    });
   }
 
   /* Refs behind one Last Activity pivot cell using the same rules as
@@ -2407,6 +2573,7 @@
     renderStatusDonut(d);
     renderMonthlyChart(d, lastMetric);
     renderInprocessPivot(d);
+    renderDfrfPivot(d);
 
     renderBarList("dashOrigins", d.origins.top, {
       rank: true,
@@ -2518,6 +2685,15 @@
           openPivotDrill(cell);
           return;
         }
+        const dfCell = e.target.closest("#dashDfrfTable [data-df-cell]");
+        if (dfCell) {
+          openDfrfDrill({
+            hub: dfCell.getAttribute("data-df-hub") || "",
+            status: dfCell.getAttribute("data-df-status") || "",
+            refs: lastRefs,
+          });
+          return;
+        }
         const ddEl = e.target.closest("[data-dd]");
         if (ddEl && view.contains(ddEl)) openValueDrill(parseDdPayload(ddEl));
       });
@@ -2564,6 +2740,7 @@
     freshFilters, normValues, columnOptions, columnFilterName, ageingOptions, ageingLabel,
     pivotColFilters,
     pivotCellRefs, openPivotDrill, openValueDrill, openTableDrill, openRowsDrill, closePivotDrill,
+    dfrfCellRefs, openDfrfDrill,
     computeLastActivityPivot, lastActivityCellRefs, openLastActivityDrill,
     renderPivotDrill, downloadPivotDrillCsv,
     getDrill: () => drill,
