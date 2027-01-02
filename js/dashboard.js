@@ -103,20 +103,35 @@
   const PIVOT_STATUSES = ["AC", "AR", "DC", "DP", "FW", "IT", "NR", "PN", "RC", "RO", "SP", "", "#N/A"];
   const PIVOT_STATUS_LABELS = PIVOT_STATUSES.map((s) => (s === "" ? "(blank)" : s));
   const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
-  /* INPROCESS COD DATA Pick Month (R) Column Labels grouping: all 2025 month
-   * values combine into a single "2025" column; other years stay month-wise. */
+  /* INPROCESS COD DATA Pick Month (R) Column Labels grouping:
+   * - 2025 months combine into a single "2025" column
+   * - 2026 keeps its last 4 months (Sep, Oct, Nov, Dec) as individual columns;
+   *   Jan–Aug 2026 are combined into 4-month slabs (Jan-Apr-2026, May-Aug-2026)
+   * - any other year stays month-wise (new values auto-added). */
   const INPROCESS_MONTH_GROUP_YEARS = new Set([2025]);
   function inprocessMonthLabel(raw) {
     const s = raw == null ? "" : String(raw).trim();
     if (s === "") return "";
     const pm = parseMonth(s);
-    if (pm && INPROCESS_MONTH_GROUP_YEARS.has(pm.y)) return String(pm.y);
+    if (!pm) return s;
+    if (INPROCESS_MONTH_GROUP_YEARS.has(pm.y)) return String(pm.y);
+    if (pm.y === 2026) {
+      if (pm.mi < 4) return "Jan-Apr-2026";
+      if (pm.mi < 8) return "May-Aug-2026";
+    }
     return s;
   }
   function parsePivotMonthOrder(s) {
-    const pm = parseMonth(s);
+    const txt = String(s || "").trim();
+    const pm = parseMonth(txt);
     if (pm) return pm;
-    const ym = /^(\d{4})$/.exec(String(s || "").trim());
+    const slab = /^([A-Za-z]{3})-([A-Za-z]{3})-(\d{4})$/.exec(txt);
+    if (slab) {
+      const mi = MONTH_IDX[slab[1].toLowerCase()];
+      const y = Number(slab[3]);
+      if (mi !== undefined) return { y, mi, t: new Date(y, mi, 1).getTime() };
+    }
+    const ym = /^(\d{4})$/.exec(txt);
     if (ym) {
       const y = Number(ym[1]);
       return { y, mi: 0, t: new Date(y, 0, 1).getTime() };
