@@ -97,8 +97,9 @@
   }
 
   /* INPROCESS COD DATA pivot (workbook \"hub pn data\" sheet: main station × Pick
-   * Month / status, Count of cn of in-process statuses, Year 2026 default). */
-  const PIVOT_DEFAULT_YEAR = "2026";
+   * Month / status, Count of cn of in-process statuses). Default follows the
+   * dashboard Year filter: "All Years" shows every Pick Month (R) value in the
+   * data; selecting year(s) limits the pivot to those years. */
   const PIVOT_STATUSES = ["AC", "AR", "DC", "DP", "FW", "IT", "NR", "PN", "RC", "RO", "SP", "", "#N/A"];
   const PIVOT_STATUS_LABELS = PIVOT_STATUSES.map((s) => (s === "" ? "(blank)" : s));
   const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
@@ -185,35 +186,13 @@
   ];
   const PIVOT_DRILL_PAGE = 100;
 
-  function pickSingleYear(years) {
-    if (!years.length) return "";
-    if (years.length === 1) return years[0];
-    if (years.indexOf(PIVOT_DEFAULT_YEAR) !== -1) return PIVOT_DEFAULT_YEAR;
-    years = years.slice().sort((a, b) => (Number(b) - Number(a)) || String(b).localeCompare(String(a)));
-    return years[0] || PIVOT_DEFAULT_YEAR;
-  }
-
+  /* Pivot year comes from the dashboard Year quick filter. Single selected
+   * year -> that year; no year / multiple years -> "" (all years that pass
+   * the current dashboard filters, so every Pick Month value is included). */
   function resolvePivotYear(f) {
     const years = normValues(f && f.year).map((s) => String(s).trim()).filter(Boolean);
-    if (years.length) return pickSingleYear(years);
-    const months = normValues(f && f.month);
-    if (months.length) {
-      const ys = [];
-      for (const m of months) {
-        const pm = parseMonth(m);
-        if (pm) {
-          const y = String(pm.y);
-          if (ys.indexOf(y) === -1) ys.push(y);
-        }
-      }
-      if (ys.length) return pickSingleYear(ys);
-    }
-    const fromY = f && f.from ? String(f.from).slice(0, 4) : "";
-    const toY = f && f.to ? String(f.to).slice(0, 4) : "";
-    if (fromY && toY && fromY === toY) return fromY;
-    if (fromY && !toY) return fromY;
-    if (!fromY && toY) return toY;
-    return PIVOT_DEFAULT_YEAR;
+    if (years.length === 1) return years[0];
+    return "";
   }
 
   /* Live Last Activity pivot from the current database state (base + local
@@ -625,7 +604,7 @@
       hub: desc("BB"),
       aiRange: desc("AI"),
     };
-    const pYear = String(pivotYear || PIVOT_DEFAULT_YEAR).trim() || PIVOT_DEFAULT_YEAR;
+    const pYear = String(pivotYear == null ? "" : pivotYear).trim();
     const pColState = pivotColSel || pivotColFilters;
     const pMonthSel = normValues(pColState.month);
     const pStatusSel = normValues(pColState.status);
@@ -750,7 +729,7 @@
        * actual Column R Pick Month and Column P status values in the data. */
       if (cn.trim() !== "" && isInprocessPivotStatus(status)) {
         const yRaw = rv(D.year);
-        if (String(yRaw == null ? "" : yRaw).trim() === pYear) {
+        if (pYear === "" || String(yRaw == null ? "" : yRaw).trim() === pYear) {
           const hub = rv(D.hub).trim();
           if (hub !== "" && hub !== "-" && hub.toUpperCase() !== "#N/A") {
             const pMonthRaw = rv(D.pickMonth);
@@ -1995,16 +1974,22 @@
       const colBits = [];
       if ((p.selectedMonths || []).length) colBits.push(`Pick Month = ${p.selectedMonths.map((m) => m === "" ? "(blank)" : m).join(", ")}`);
       if ((p.selectedStatuses || []).length) colBits.push(`status = ${p.selectedStatuses.map((s) => s === "" ? "(blank)" : s).join(", ")}`);
+      const selYearVals = normValues(filters.year);
+      const yearText = p.year
+        ? `Year ${p.year}`
+        : (selYearVals.length ? `Years ${selYearVals.join(", ")}` : "All Years");
       note.textContent = `Count of cn · Row Labels = Column BB main station · Column Labels = Column R Pick Month (${mCount}) + ` +
         `Column P in-process status (${sCount}) · ` +
-        `Year ${p.year}${p.year === PIVOT_DEFAULT_YEAR && normValues(filters.year).length === 0 ? " (default)" : ""} · ` +
+        `${yearText} · ` +
         `${fmtInt(p.hubs.length)} stations` +
         (colBits.length ? ` · Column Labels filter: ${colBits.join(" · ")}` : "") +
         ` · kisi bhi value par click karein us ke rows dekhne ke liye · dashboard filters applied`;
     }
     const badge = $("dashPivotBadge");
     if (badge) {
-      badge.textContent = `${fmtInt(p.totals.total)} in-process CNs · ${p.year}` +
+      const selYearValsBadge = normValues(filters.year);
+      const badgeYear = p.year || (selYearValsBadge.length ? selYearValsBadge.join(", ") : "All Years");
+      badge.textContent = `${fmtInt(p.totals.total)} in-process CNs · ${badgeYear}` +
         (inprocessPivotColFilterActive() ? " · column filter" : "");
     }
     syncPivotFilterWidgets();
@@ -2113,7 +2098,7 @@
   function pivotCellRefs(engine, opts) {
     const map = colMap(engine);
     const cCn = map.B, cStatus = map.P, cHub = map.BB, cYear = map.S, cMonth = map.R;
-    const year = String(opts.year);
+    const year = opts.year == null ? "" : String(opts.year).trim();
     const hubWanted = opts.hub ? String(opts.hub) : "";
     const monthWanted = opts.month ? String(opts.month) : "";
     const statusWanted = opts.status != null ? String(opts.status) : null;
@@ -2129,7 +2114,7 @@
       if (allowedStatuses && !allowedStatuses.has(st)) return false;
       if (statusWanted !== null && st !== statusWanted) return false;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
-      if (pivotRowValue(engine, ref, cYear).trim() !== year) return false;
+      if (year !== "" && pivotRowValue(engine, ref, cYear).trim() !== year) return false;
       const pMonth = pivotRowValue(engine, ref, cMonth).trim();
       if (allowedMonths && !allowedMonths.has(pMonth)) return false;
       if (monthWanted && pMonth !== monthWanted) return false;
@@ -2641,7 +2626,7 @@
     if (!hub && !month && !hasStatus) descParts.push("All in-process rows");
     if ((p.selectedMonths || []).length) descParts.push(`Column months filter: ${p.selectedMonths.join(", ")}`);
     if ((p.selectedStatuses || []).length) descParts.push(`Column status filter: ${p.selectedStatuses.map((s) => s === "" ? "(blank)" : s).join(", ")}`);
-    const desc = descParts.join(" · ") + ` · Year ${p.year}`;
+    const desc = descParts.join(" · ") + ` · ${p.year ? "Year " + p.year : "All Years"}`;
     openRowsDrill({
       refs,
       title: label,
