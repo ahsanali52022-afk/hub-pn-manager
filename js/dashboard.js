@@ -103,6 +103,26 @@
   const PIVOT_STATUSES = ["AC", "AR", "DC", "DP", "FW", "IT", "NR", "PN", "RC", "RO", "SP", "", "#N/A"];
   const PIVOT_STATUS_LABELS = PIVOT_STATUSES.map((s) => (s === "" ? "(blank)" : s));
   const PIVOT_STATUS_IDX = new Map(PIVOT_STATUSES.map((s, i) => [s, i]));
+  /* INPROCESS COD DATA Pick Month (R) Column Labels grouping: all 2025 month
+   * values combine into a single "2025" column; other years stay month-wise. */
+  const INPROCESS_MONTH_GROUP_YEARS = new Set([2025]);
+  function inprocessMonthLabel(raw) {
+    const s = raw == null ? "" : String(raw).trim();
+    if (s === "") return "";
+    const pm = parseMonth(s);
+    if (pm && INPROCESS_MONTH_GROUP_YEARS.has(pm.y)) return String(pm.y);
+    return s;
+  }
+  function parsePivotMonthOrder(s) {
+    const pm = parseMonth(s);
+    if (pm) return pm;
+    const ym = /^(\d{4})$/.exec(String(s || "").trim());
+    if (ym) {
+      const y = Number(ym[1]);
+      return { y, mi: 0, t: new Date(y, 0, 1).getTime() };
+    }
+    return null;
+  }
   /* Any status other than closed CL (and hidden DS / DV) counts as in-process.
    * New status values appearing in the data are added to Column Labels
    * automatically (known statuses keep workbook order, new ones appended). */
@@ -733,7 +753,7 @@
           const hub = rv(D.hub).trim();
           if (hub !== "" && hub !== "-" && hub.toUpperCase() !== "#N/A") {
             const pMonthRaw = rv(D.pickMonth);
-            const pMonth = pMonthRaw == null ? "" : String(pMonthRaw).trim();
+            const pMonth = inprocessMonthLabel(pMonthRaw);
             if (pMonth !== "") pivotMonthAvailable.set(pMonth, (pivotMonthAvailable.get(pMonth) || 0) + 1);
             pivotStatusAvailable.set(status, (pivotStatusAvailable.get(status) || 0) + 1);
             const monthOk = pMonthSelSet.size === 0 || pMonthSelSet.has(pMonth);
@@ -852,7 +872,7 @@
 
     const allPivotMonths = Array.from(pivotMonthAvailable.keys());
     allPivotMonths.sort((a, b) => {
-      const pa = parseMonth(a), pb = parseMonth(b);
+      const pa = parsePivotMonthOrder(a), pb = parsePivotMonthOrder(b);
       if (pa && pb) return pa.t - pb.t || a.localeCompare(b);
       if (pa) return -1;
       if (pb) return 1;
@@ -2115,7 +2135,7 @@
       if (statusWanted !== null && st !== statusWanted) return false;
       if (pivotRowValue(engine, ref, cCn).trim() === "") return false;
       if (year !== "" && pivotRowValue(engine, ref, cYear).trim() !== year) return false;
-      const pMonth = pivotRowValue(engine, ref, cMonth).trim();
+      const pMonth = inprocessMonthLabel(pivotRowValue(engine, ref, cMonth));
       if (allowedMonths && !allowedMonths.has(pMonth)) return false;
       if (monthWanted && pMonth !== monthWanted) return false;
       const hub = pivotRowValue(engine, ref, cHub).trim();
